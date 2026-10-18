@@ -71,7 +71,7 @@ class PlayerSimulator:
             if self.include_all_clean:
                 clean_sub = self.df[band_mask & (self.df["assist_rate"] == 0.0)]
             else:
-                clean_sub = self.df[band_mask & (self.df["assist_rate"] == 0.0) & (self.df["is_clean_vs_clean"] == True)]
+                clean_sub = self.df[band_mask & (self.df["assist_rate"] == 0.0) & (self.df["is_clean_vs_clean"].astype(str) == "True")]
 
             tier_10_30 = self.df[band_mask & (self.df["assist_rate"] >= 0.10) & (self.df["assist_rate"] < 0.30)]
             tier_30_50 = self.df[band_mask & (self.df["assist_rate"] >= 0.30) & (self.df["assist_rate"] < 0.50)]
@@ -178,7 +178,7 @@ def tune_aggregation_and_threshold(val_df, model, features):
 def evaluate_test_set(test_df, model, features, agg_method, thresh_1pct, thresh_2pct, n_bootstraps=1000):
     """Evaluate on unseen Test set: clean pool sensitivity, recall matrix across assist tiers and game counts (10, 20, 50)."""
     # 1. Distinct Clean Pool Analysis
-    clean_cvc = test_df[(test_df["assist_rate"] == 0.0) & (test_df["is_clean_vs_clean"] == True)]
+    clean_cvc = test_df[(test_df["assist_rate"] == 0.0) & (test_df["is_clean_vs_clean"].astype(str) == "True")]
     all_clean = test_df[test_df["assist_rate"] == 0.0]
     distinct_clean_games = clean_cvc["game_id"].nunique()
     total_clean_games = all_clean["game_id"].nunique()
@@ -332,26 +332,13 @@ def evaluate_test_set(test_df, model, features, agg_method, thresh_1pct, thresh_
 
     # Print summary
     print("-" * 75)
-    print(f"TEST SET SIMULATION RESULTS (Operating at Val 1% FPR Threshold = {thresh_1pct:.4f}):")
-    print(f"  Observed Clean FPR on Test Set: {actual_fpr_1*100:.2f}% (Target: 1.00%)")
-    print("-" * 75)
-    for k, v in results_by_tier.items():
-        print(f"  {k:<20}: Recall@1%FPR = {v['recall_1pct_fpr']*100:.1f}% (95% CI: [{v['ci_95_lo']*100:.1f}%, {v['ci_95_hi']*100:.1f}%]) | Recall@2%FPR = {v['recall_2pct_fpr']*100:.1f}%")
+    print(f"TEST SET SIMULATION RESULTS (Val 1% FPR Threshold = {thresh_1pct:.4f}):")
+    print(f"  Clean-vs-Clean FPR : {fpr_cvc*100:.2f}%  (95% CI: [{fpr_cvc_lo*100:.2f}%, {fpr_cvc_hi*100:.2f}%])")
+    print(f"  All Clean FPR      : {fpr_all*100:.2f}%  (95% CI: [{fpr_all_lo*100:.2f}%, {fpr_all_hi*100:.2f}%])")
+    print(f"  Player-Level AUC   : {roc_auc:.4f}")
     print("-" * 75)
 
-    final_report = {
-        "aggregation_method": agg_method,
-        "val_thresh_1pct": thresh_1pct,
-        "val_thresh_2pct": thresh_2pct,
-        "test_observed_fpr_1": actual_fpr_1,
-        "test_observed_fpr_2": actual_fpr_2,
-        "player_level_auc": roc_auc,
-        "results_by_tier": results_by_tier,
-    }
-    with open(os.path.join(REPORTS_DIR, "evaluation_metrics.json"), "w") as f:
-        json.dump(final_report, f, indent=2)
-
-    return final_report
+    return evaluation_data
 
 
 def main():

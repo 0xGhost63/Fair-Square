@@ -44,8 +44,12 @@ Ensure `dataset.csv` is present in the `Fair-Square/` root directory:
 ### **Cell 3: Run End-to-End Extraction & Training**
 Run the self-contained pipeline on 5,000 games (~2 hours across 4 cores):
 ```bash
+%cd /kaggle/working/Fair-Square
 !python kaggle_pipeline.py --max-games 5000 --workers 4
 ```
+
+> **Note:** The `%cd` (with `%`) is required at the top of every cell that runs scripts.
+> Each cell resets to `/kaggle/working/` by default. Using `!cd` instead of `%cd` does **not** work — it only applies to that single shell command.
 
 *Key Pipeline Features*:
 - **Engine Consistency**: Fixed Stockfish 16 analysis at depth 12, Threads=1, Hash=32MB matching production inference.
