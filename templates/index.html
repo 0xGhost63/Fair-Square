@@ -38,7 +38,26 @@
           <label for="username" class="neo-label">CHESS.COM USERNAME</label>
           <div class="input-wrapper">
             <span class="input-prefix">@</span>
-            <input id="username" type="text" class="neo-input" placeholder="e.g. hikaru, magnuscarlsen" required maxlength="40">
+            <input id="username" type="text" class="neo-input" placeholder="Enter your chess.com username (like 0xGhost63)" required maxlength="40">
+          </div>
+        </div>
+
+        <div class="dev-quick-test neo-box-sm">
+          <div class="dev-header">
+            <span class="dev-tag">DEV PRESETS &amp; VERIFICATION</span>
+            <span class="cache-badge" id="cacheBadge" title="Stockfish-analyzed games stored in local SQLite cache"><span id="cachedCount">{{ cached_games }}</span> GAMES CACHED</span>
+          </div>
+          <div class="test-chips-group">
+            <span class="chips-category clean-category">CLEAN:</span>
+            {% for acc in test_accounts.clean %}
+              <button type="button" class="test-chip clean-chip" data-user="{{ acc.username }}" title="{{ acc.desc }} ({{ acc.rating }})">{{ acc.username }}</button>
+            {% endfor %}
+          </div>
+          <div class="test-chips-group">
+            <span class="chips-category banned-category">BANNED:</span>
+            {% for acc in test_accounts.banned %}
+              <button type="button" class="test-chip banned-chip" data-user="{{ acc.username }}" title="{{ acc.desc }} ({{ acc.rating }})">{{ acc.username }}</button>
+            {% endfor %}
           </div>
         </div>
 

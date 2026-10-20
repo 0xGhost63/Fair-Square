@@ -3,13 +3,29 @@ import os
 import time
 
 from flask import Flask, jsonify, render_template, request, Response, stream_with_context
+import requests
 
 import config
-from src import chesscom, predict
+from src import chesscom, game_cache, predict
 
 app = Flask(__name__)
 _cache = {}          # (username, n) -> (timestamp, result)
 CACHE_SECONDS = 600
+
+TEST_ACCOUNTS = {
+    "clean": [
+        {"username": "northernlion", "rating": "1440 Rapid", "desc": "Clean Streamer"},
+        {"username": "SteamEng", "rating": "1450 Rapid", "desc": "Clean Club Player"},
+        {"username": "FlyAbc", "rating": "1380 Rapid", "desc": "Clean Human Player"},
+    ],
+    "banned": [
+        {"username": "ChessDunkin", "rating": "Banned", "desc": "Closed: Fair Play"},
+        {"username": "JYNXX_13", "rating": "Banned", "desc": "Closed: Fair Play"},
+        {"username": "RSerrato", "rating": "Banned", "desc": "Closed: Fair Play"},
+        {"username": "zgbg86", "rating": "Banned", "desc": "Closed: Fair Play"},
+        {"username": "rpaul20", "rating": "Banned", "desc": "Closed: Fair Play"},
+    ],
+}
 
 
 @app.route("/")
@@ -22,12 +38,23 @@ def index():
         min_depth=config.MIN_DEPTH,
         max_depth=config.MAX_DEPTH,
         default_depth=config.ENGINE_DEPTH,
+        test_accounts=TEST_ACCOUNTS,
+        cached_games=game_cache.count_cached_games(),
     )
 
 
 @app.route("/api/health")
 def health():
-    return jsonify({"status": "ok", "model_loaded": predict.load_bundle() is not None})
+    return jsonify({
+        "status": "ok",
+        "model_loaded": predict.load_bundle() is not None,
+        "cached_games": game_cache.count_cached_games(),
+    })
+
+
+@app.route("/api/test-accounts")
+def api_test_accounts():
+    return jsonify(TEST_ACCOUNTS)
 
 
 @app.route("/api/analyze", methods=["POST"])
@@ -55,6 +82,8 @@ def analyze():
         result = predict.analyze_player(username, n, depth=depth)
     except chesscom.PlayerNotFound:
         return jsonify({"error": "That chess.com player was not found."}), 404
+    except requests.exceptions.RequestException:
+        return jsonify({"error": "Unable to connect to Chess.com API. Please check your internet connection and try again."}), 502
     except ValueError as e:
         return jsonify({"error": str(e)}), 422
     except RuntimeError as e:
@@ -102,6 +131,8 @@ def analyze_stream():
                 yield f"data: {json.dumps(event)}\n\n"
         except chesscom.PlayerNotFound:
             yield f"data: {json.dumps({'type': 'error', 'error': 'That chess.com player was not found.'})}\n\n"
+        except requests.exceptions.RequestException:
+            yield f"data: {json.dumps({'type': 'error', 'error': 'Unable to connect to Chess.com API. Please check your internet connection and try again.'})}\n\n"
         except ValueError as e:
             yield f"data: {json.dumps({'type': 'error', 'error': str(e)})}\n\n"
         except RuntimeError as e:

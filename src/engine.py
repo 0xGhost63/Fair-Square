@@ -4,6 +4,8 @@ Evaluates positions at fixed depth with Threads=1 and Hash=32MB.
 Classifies moves into non-trivial vs only-moves vs trivial recaptures,
 and skips decided/extreme evaluations (> 600 cp).
 """
+import math
+
 import chess
 import chess.engine
 
@@ -35,6 +37,7 @@ class Analyzer:
             matches_top1: bool
             matches_top3: bool
             loss_cp: float, centipawn loss of played move clipped at config.MAX_MOVE_LOSS_CP
+            entropy: float, Shannon decision entropy of top candidate moves
         """
         legal_count = board.legal_moves.count()
         if legal_count == 0:
@@ -89,6 +92,16 @@ class Analyzer:
             and (legal_count >= 3)
         )
 
+        # Position Decision Entropy (Shannon entropy over candidate evaluations, tau = 40 cp)
+        if legal_count <= 1 or len(top_scores) <= 1:
+            entropy = 0.0
+        else:
+            diffs = [float(top_scores[0] - s) for s in top_scores]
+            exp_w = [math.exp(-d / 40.0) for d in diffs]
+            sum_exp = sum(exp_w) or 1.0
+            probs = [w / sum_exp for w in exp_w]
+            entropy = float(-sum(p * math.log2(p) for p in probs if p > 1e-6))
+
         matches_top1 = bool(played_move == top_moves[0])
         matches_top3 = bool(played_move in top_moves[:3])
 
@@ -123,4 +136,5 @@ class Analyzer:
             "matches_top1": matches_top1,
             "matches_top3": matches_top3,
             "loss_cp": loss_cp,
+            "entropy": round(entropy, 4),
         }

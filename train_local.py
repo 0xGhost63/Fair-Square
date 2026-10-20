@@ -300,7 +300,7 @@ def train_models(df: pd.DataFrame):
     print(f"   Trainable rows: {len(train_df)} ({train_df['label'].sum()} cheat | {(train_df['label'] == 0).sum()} clean)")
     print(f"   Validation pool: {len(val_df)} rows | Test pool: {len(test_df)} rows (all assist tiers preserved)")
 
-    features = ENGINE_FEATURE_NAMES
+    features = [f for f in ENGINE_FEATURE_NAMES if f in df.columns]
     X_tr,  y_tr  = train_df[features], train_df["label"]
     X_val, y_val = val_labeled[features], val_labeled["label"]
     X_te,  y_te  = test_labeled[features], test_labeled["label"]
@@ -312,16 +312,25 @@ def train_models(df: pd.DataFrame):
     shuf_auc = roc_auc_score(y_val, m_shuf.predict_proba(X_val)[:, 1])
     print(f"   Shuffled-label AUC: {shuf_auc:.4f}  (expect ~0.50)")
 
+    # Monotonic constraints: +1 for accuracy/match metrics, -1 for loss/blunder metrics, 0 for neutral
+    cst_map = {
+        "cem_top1": 1, "cem_top3": 1, "acpl_tense": -1, "utility_loss": -1, "pwas_8": 1,
+        "non_trivial_top3_match": 1, "longest_top3_streak": 1, "only_move_match_rate": 0,
+        "top1_match": 1, "acpl": -1, "blunder_rate": -1, "elo": 0
+    }
+    monotonic_cst = [cst_map.get(f, 0) for f in features]
+
     candidates = {
         "logistic_regression": make_pipeline(
             StandardScaler(),
             LogisticRegression(max_iter=1000, class_weight="balanced", random_state=42)
         ),
-        "gradient_boosting_tuned": HistGradientBoostingClassifier(
+        "gradient_boosting_monotone": HistGradientBoostingClassifier(
             learning_rate=0.03,
             max_iter=200,
             l2_regularization=5.0,
             class_weight="balanced",
+            monotonic_cst=monotonic_cst,
             random_state=42
         ),
     }

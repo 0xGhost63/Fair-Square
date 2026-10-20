@@ -4,7 +4,29 @@ from app import app
 
 def test_health():
     r = app.test_client().get("/api/health")
-    assert r.status_code == 200 and r.get_json()["status"] == "ok"
+    assert r.status_code == 200
+    data = r.get_json()
+    assert data["status"] == "ok"
+    assert "cached_games" in data
+
+
+def test_test_accounts_endpoint():
+    r = app.test_client().get("/api/test-accounts")
+    assert r.status_code == 200
+    data = r.get_json()
+    assert "clean" in data and "banned" in data
+    assert any(acc["username"] == "northernlion" for acc in data["clean"])
+    assert any(acc["username"] == "ChessDunkin" for acc in data["banned"])
+
+
+def test_index_page_contains_presets_and_cache():
+    r = app.test_client().get("/")
+    assert r.status_code == 200
+    html = r.data.decode()
+    assert "DEV PRESETS" in html
+    assert "data-user=\"northernlion\"" in html
+    assert "data-user=\"ChessDunkin\"" in html
+    assert "cachedCount" in html
 
 
 def test_rejects_bad_username():

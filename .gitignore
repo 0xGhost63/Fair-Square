@@ -19,6 +19,7 @@ data/features.csv
 data/flagged_cache.json
 data/engine_features.csv
 data/features_checkpoint*
+data/game_cache.sqlite*
 dataset.csv
 bin/
 !data/.gitkeep
@@ -42,3 +43,4 @@ Thumbs.db
 
 # Planning
 gameplan.md
+prep.md

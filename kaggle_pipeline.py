@@ -210,25 +210,43 @@ def run_parallel_extraction(selected_df, workers=4, chunk_size=250):
 
 
 def train_models(df):
-    print("\n--- Training Models with Strict Game-Level Split ---")
-    mask_clean = (df["assist_rate"] == 0.0) & (df["is_clean_vs_clean"] == True)
-    mask_cheat = df["assist_rate"] >= 0.30
-    trainable = df[mask_clean | mask_cheat].copy()
-    trainable["label"] = (trainable["assist_rate"] >= 0.30).astype(int)
+    print("\n--- Training Models with Strict Game-Level Split & Monotone Constraints ---")
+    # 1. Split ALL games first (70% Train, 15% Val, 15% Test)
+    games = df["game_id"].unique()
+    rng = np.random.default_rng(42)
+    rng.shuffle(games)
+    n = len(games)
+    n_train = int(0.70 * n)
+    n_val = int(0.15 * n)
 
-    # 70% Train, 15% Val, 15% Test
-    gss1 = GroupShuffleSplit(n_splits=1, test_size=0.15, random_state=42)
-    tr_val_idx, te_idx = next(gss1.split(trainable, trainable["label"], trainable["game_id"]))
-    tr_val_df, test_df = trainable.iloc[tr_val_idx].copy(), trainable.iloc[te_idx].copy()
+    train_games = set(games[:n_train])
+    val_games = set(games[n_train:n_train + n_val])
+    test_games = set(games[n_train + n_val:])
 
-    gss2 = GroupShuffleSplit(n_splits=1, test_size=0.1765, random_state=42)
-    tr_idx, val_idx = next(gss2.split(tr_val_df, tr_val_df["label"], tr_val_df["game_id"]))
-    train_df, val_df = tr_val_df.iloc[tr_idx].copy(), tr_val_df.iloc[val_idx].copy()
+    train_raw = df[df["game_id"].isin(train_games)]
+    val_df = df[df["game_id"].isin(val_games)].copy()
+    test_df = df[df["game_id"].isin(test_games)].copy()
+
+    # 2. Filter training set: clean-vs-clean (0) and assisted >= 25% (1)
+    mask_train = ((train_raw["assist_rate"] == 0.0) & (train_raw["is_clean_vs_clean"].astype(str) == "True")) | (train_raw["assist_rate"] >= 0.25)
+    train_df = train_raw[mask_train].copy()
+    train_df["label"] = (train_df["assist_rate"] >= 0.25).astype(int)
+
+    mask_val = ((val_df["assist_rate"] == 0.0) & (val_df["is_clean_vs_clean"].astype(str) == "True")) | (val_df["assist_rate"] >= 0.25)
+    val_labeled = val_df[mask_val].copy()
+    val_labeled["label"] = (val_labeled["assist_rate"] >= 0.25).astype(int)
+
+    mask_test = ((test_df["assist_rate"] == 0.0) & (test_df["is_clean_vs_clean"].astype(str) == "True")) | (test_df["assist_rate"] >= 0.25)
+    test_labeled = test_df[mask_test].copy()
+    test_labeled["label"] = (test_labeled["assist_rate"] >= 0.25).astype(int)
+
+    print(f"Trainable rows: {len(train_df)} ({train_df['label'].sum()} cheat | {(train_df['label'] == 0).sum()} clean)")
+    print(f"Validation pool: {len(val_df)} rows | Test pool: {len(test_df)} rows (all assist tiers preserved)")
 
     features = ENGINE_FEATURE_NAMES
     X_tr, y_tr = train_df[features], train_df["label"]
-    X_val, y_val = val_df[features], val_df["label"]
-    X_te, y_te = test_df[features], test_df["label"]
+    X_val, y_val = val_labeled[features], val_labeled["label"]
+    X_te, y_te = test_labeled[features], test_labeled["label"]
 
     # Shuffled label baseline
     y_shuf = np.random.default_rng(42).permutation(y_tr)
@@ -237,17 +255,29 @@ def train_models(df):
     shuf_auc = roc_auc_score(y_val, m_shuf.predict_proba(X_val)[:, 1])
     print(f"Shuffled-label baseline Val AUC: {shuf_auc:.4f} (expected ~0.50)")
 
-    # Candidate models
+    # Monotonic constraints: +1 for accuracy/match metrics, -1 for loss/blunder metrics, 0 for neutral
+    # ["cem_top1": +1, "cem_top3": +1, "acpl_tense": -1, "utility_loss": -1, "pwas_8": +1,
+    #  "non_trivial_top3_match": +1, "longest_top3_streak": +1, "only_move_match_rate": 0,
+    #  "top1_match": +1, "acpl": -1, "blunder_rate": -1, "elo": 0]
+    monotonic_cst = [1, 1, -1, -1, 1, 1, 1, 0, 1, -1, -1, 0]
+
     candidates = {
         "logistic_regression": make_pipeline(StandardScaler(), LogisticRegression(max_iter=1000, class_weight="balanced", random_state=42)),
-        "gradient_boosting": HistGradientBoostingClassifier(max_iter=150, class_weight="balanced", random_state=42),
+        "gradient_boosting_monotone": HistGradientBoostingClassifier(
+            learning_rate=0.03,
+            max_iter=200,
+            l2_regularization=5.0,
+            class_weight="balanced",
+            monotonic_cst=monotonic_cst,
+            random_state=42,
+        ),
     }
 
     best_name, best_model, best_val_auc = None, None, -1.0
     for name, model in candidates.items():
         model.fit(X_tr, y_tr)
         val_auc = roc_auc_score(y_val, model.predict_proba(X_val)[:, 1])
-        print(f"  {name:<22}: Val AUC = {val_auc:.4f}")
+        print(f"  {name:<28}: Val AUC = {val_auc:.4f}")
         if val_auc > best_val_auc:
             best_val_auc = val_auc
             best_name = name
@@ -256,20 +286,35 @@ def train_models(df):
     test_auc = roc_auc_score(y_te, best_model.predict_proba(X_te)[:, 1])
     print(f"Selected: {best_name} | Test Game-Level AUC = {test_auc:.4f}")
 
+    # Tune aggregation and threshold on Validation split, evaluate on Test split
+    from tests.evaluate_model import tune_aggregation_and_threshold, evaluate_test_set
+    best_agg, th_1, th_2 = tune_aggregation_and_threshold(val_df, best_model, features)
+    results = evaluate_test_set(test_df, best_model, features, best_agg, th_1, th_2)
+
     os.makedirs("models", exist_ok=True)
-    bundle = {"model": best_model, "features": features, "name": best_name, "depth": config.ENGINE_DEPTH, "max_elo": config.MAX_ELO}
+    bundle = {
+        "model": best_model,
+        "features": features,
+        "name": best_name,
+        "depth": config.ENGINE_DEPTH,
+        "max_elo": config.MAX_ELO,
+        "val_auc": best_val_auc,
+        "test_auc": test_auc,
+        "aggregation": best_agg,
+        "threshold_1pct": th_1,
+        "threshold_2pct": th_2,
+    }
     joblib.dump(bundle, "models/cheat_model.joblib")
+    print(f"Saved -> models/cheat_model.joblib")
+
+    # Save artifacts
+    art_dir = os.path.join(config.BASE_DIR, "tests", "artifacts")
+    os.makedirs(art_dir, exist_ok=True)
+    val_df.to_csv(os.path.join(art_dir, "val_set.csv"), index=False)
+    test_df.to_csv(os.path.join(art_dir, "test_set.csv"), index=False)
+    print(f"Saved artifact splits to {art_dir}/")
+
     return best_model, val_df, test_df
-
-
-def run_full_evaluation(model, val_df, test_df):
-    print("\n--- Running Player Simulator with Bootstrap CIs ---")
-    from tests.evaluate_model import PlayerSimulator, tune_aggregation_and_threshold, evaluate_test_set
-
-    features = ENGINE_FEATURE_NAMES
-    best_agg, th_1, th_2 = tune_aggregation_and_threshold(val_df, model, features)
-    results = evaluate_test_set(test_df, model, features, best_agg, th_1, th_2)
-    return results
 
 
 def main():
@@ -283,7 +328,6 @@ def main():
     selected_games = load_dataset_stratified(args.dataset, max_games=args.max_games)
     features_df = run_parallel_extraction(selected_games, workers=args.workers)
     model, val_df, test_df = train_models(features_df)
-    run_full_evaluation(model, val_df, test_df)
     print("\nPipeline execution complete! Check models/cheat_model.joblib and tests/reports/ for results.")
 
 

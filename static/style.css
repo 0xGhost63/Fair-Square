@@ -308,6 +308,122 @@ footer,
   font-weight: 500;
 }
 
+/* Dev Presets & Verification Box */
+.dev-quick-test {
+  margin-top: 10px;
+  margin-bottom: 24px;
+  background: var(--surface);
+  border: var(--border-width) solid var(--border);
+  box-shadow: var(--shadow-sm);
+  border-radius: 8px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.dev-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-bottom: 8px;
+  border-bottom: 2px dashed var(--border);
+}
+
+.dev-tag {
+  font-size: 0.75rem;
+  font-weight: 900;
+  letter-spacing: 0.05em;
+  color: var(--accent-orange);
+  text-transform: uppercase;
+}
+
+.cache-badge {
+  font-size: 0.78rem;
+  font-weight: 800;
+  background: var(--accent-cyan);
+  border: 2px solid var(--border);
+  padding: 2px 8px;
+  border-radius: 4px;
+  color: #000;
+  box-shadow: 2px 2px 0px var(--border);
+}
+
+.test-chips-group {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.chips-category {
+  font-size: 0.72rem;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  padding: 3px 6px;
+  border-radius: 4px;
+  min-width: 65px;
+  text-align: center;
+}
+
+.clean-category {
+  background: var(--accent-green);
+  color: #000;
+  border: 2px solid var(--border);
+}
+
+.banned-category {
+  background: var(--bad);
+  color: #fff;
+  border: 2px solid var(--border);
+}
+
+.test-chip {
+  background: var(--surface);
+  color: var(--text);
+  border: 2px solid var(--border);
+  border-radius: 6px;
+  padding: 4px 10px;
+  font-family: inherit;
+  font-size: 0.85rem;
+  font-weight: 800;
+  cursor: pointer;
+  box-shadow: 2px 2px 0px var(--border);
+  transition: transform 0.1s ease, box-shadow 0.1s ease, background 0.1s ease;
+}
+
+.test-chip:hover {
+  transform: translate(-1px, -1px);
+  box-shadow: 3px 3px 0px var(--border);
+}
+
+.test-chip:active {
+  transform: translate(1px, 1px);
+  box-shadow: 1px 1px 0px var(--border);
+}
+
+.clean-chip:hover {
+  background: rgba(0, 230, 118, 0.2);
+  border-color: var(--accent-green);
+}
+
+.clean-chip.active-chip {
+  background: var(--accent-green);
+  color: #000;
+}
+
+.banned-chip:hover {
+  background: rgba(255, 51, 102, 0.2);
+  border-color: var(--bad);
+}
+
+.banned-chip.active-chip {
+  background: var(--bad);
+  color: #fff;
+}
+
 /* Slider Controls */
 .slider-row {
   display: flex;

@@ -10,6 +10,11 @@ import numpy as np
 import config
 
 ENGINE_FEATURE_NAMES = [
+    "cem_top1",
+    "cem_top3",
+    "acpl_tense",
+    "utility_loss",
+    "pwas_8",
     "non_trivial_top3_match",
     "longest_top3_streak",
     "only_move_match_rate",
@@ -145,7 +150,50 @@ def _compute_side_features(records, elo):
     if only_move_match is None:
         only_move_match = top1
 
+    # 1. Complexity-weighted Top-1 and Top-3 match (CEM)
+    entropies = [r.get("entropy", 0.0) for r in non_decided]
+    sum_h = float(sum(entropies))
+    if sum_h > 1e-6:
+        cem_top1 = float(sum(h * float(r["matches_top1"]) for h, r in zip(entropies, non_decided)) / sum_h)
+        cem_top3 = float(sum(h * float(r["matches_top3"]) for h, r in zip(entropies, non_decided)) / sum_h)
+    else:
+        cem_top1 = top1
+        cem_top3 = float(np.mean([r["matches_top3"] for r in non_decided]))
+
+    # 2. Tense-phase ACPL (eval between -150 and +150 cp, excluding direct recaptures)
+    tense_moves = [r for r in non_decided if abs(r.get("score_cp", 0)) <= 150 and not r.get("is_recapture", False)]
+    if tense_moves:
+        acpl_tense = float(np.mean([min(300.0, r["loss_cp"]) for r in tense_moves]))
+    else:
+        acpl_tense = acpl
+
+    # 3. Sigmoid Utility Loss: W(v) = 1 / (1 + 10^(-v / 400))
+    def win_prob(v):
+        return 1.0 / (1.0 + 10.0 ** (-float(v) / 400.0))
+
+    u_losses = [
+        win_prob(r.get("score_cp", 0)) - win_prob(r.get("score_cp", 0) - r["loss_cp"])
+        for r in non_decided
+    ]
+    utility_loss = float(np.mean(u_losses)) if u_losses else 0.0
+
+    # 4. Peak 8-Move Window Anomaly Score (PWAS_8)
+    move_acc = [
+        0.6 * float(r["matches_top1"]) + 0.4 * max(0.0, (300.0 - r["loss_cp"]) / 300.0)
+        for r in non_decided
+    ]
+    w = min(8, len(move_acc))
+    if w > 0:
+        pwas_8 = max(float(np.mean(move_acc[i:i + w])) for i in range(len(move_acc) - w + 1))
+    else:
+        pwas_8 = 0.0
+
     return {
+        "cem_top1": float(round(cem_top1, 4)),
+        "cem_top3": float(round(cem_top3, 4)),
+        "acpl_tense": float(round(acpl_tense, 2)),
+        "utility_loss": float(round(utility_loss, 4)),
+        "pwas_8": float(round(pwas_8, 4)),
         "non_trivial_top3_match": float(round(non_trivial_top3, 4)),
         "longest_top3_streak": float(max_streak),
         "only_move_match_rate": float(round(only_move_match, 4)),

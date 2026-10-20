@@ -224,6 +224,7 @@
               loading.hidden = true;
               render(data.result);
               button.disabled = false;
+              refreshCacheCount();
             });
           } else if (data.type === "error") {
             es.close();
@@ -269,6 +270,7 @@
             loading.hidden = true;
             render(r.data);
             button.disabled = false;
+            refreshCacheCount();
           });
         })
         .catch(function (err) {
@@ -279,6 +281,39 @@
           button.disabled = false;
         });
     }
+  });
+
+  function refreshCacheCount() {
+    fetch("/api/health")
+      .then(function (res) { return res.json(); })
+      .then(function (data) {
+        if (data && data.cached_games != null) {
+          var el = document.getElementById("cachedCount");
+          if (el) el.textContent = data.cached_games;
+        }
+      })
+      .catch(function () {});
+  }
+
+  // Dev Preset chips handler
+  var testChips = document.querySelectorAll(".test-chip");
+  var usernameInput = document.getElementById("username");
+  testChips.forEach(function (chip) {
+    chip.addEventListener("click", function () {
+      var user = chip.dataset.user;
+      if (!user) return;
+      if (usernameInput) {
+        usernameInput.value = user;
+        usernameInput.focus();
+      }
+      testChips.forEach(function (c) { c.classList.remove("active-chip"); });
+      chip.classList.add("active-chip");
+      // Set to 10 games for snappy verification
+      if (slider && parseInt(slider.value, 10) > 20) {
+        slider.value = 10;
+        syncSlider();
+      }
+    });
   });
 })();
 
