@@ -1,21 +1,26 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="dark">
+<html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>CHESS CHEAT DETECTOR</title>
+  <title>Fair Square</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700;900&family=Outfit:wght@600;800;900&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Figtree:wght@500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="icon" type="image/png" href="{{ url_for('static', filename='favicon.png') }}">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
 <body>
-  <!-- Perspective Grid Background (React Bits Pro exact WebGL engine) -->
+  <!-- Perspective Grid Background Canvas -->
   <canvas id="perspective-grid-canvas" class="perspective-grid-canvas" aria-hidden="true"></canvas>
+
   <header class="topbar">
     <div class="brand">
-      <div class="brand-icon">FS</div>
+      <div class="brand-icon">
+        <span class="sq light"></span><span class="sq dark"></span>
+        <span class="sq dark"></span><span class="sq light"></span>
+      </div>
       <span class="brand-title">FAIR<span class="highlight-text">SQUARE</span></span>
       <span class="sticker mini-sticker">BETA v1.0</span>
     </div>
@@ -66,7 +71,8 @@
             <label for="games" class="neo-label">GAMES TO ANALYZE</label>
             <output id="gamesValue" class="neo-pill">30 GAMES</output>
           </div>
-          <input id="games" name="games" type="range" class="neo-range" min="{{ min_games }}" max="{{ max_games }}" step="10" value="30">
+          <input id="games" name="games" type="range" class="neo-range sr-only" min="{{ min_games }}" max="{{ max_games }}" step="10" value="30">
+          <div id="gamesElasticSlider" class="elastic-slider-wrapper"></div>
           <div class="range-hint"><span>{{ min_games }} (QUICK)</span><span>{{ max_games }} (THOROUGH)</span></div>
         </div>
 
@@ -75,13 +81,18 @@
             <label for="depth" class="neo-label">STOCKFISH ENGINE DEPTH</label>
             <output id="depthValue" class="neo-pill cyan-pill">DEPTH {{ default_depth }} (OPTIMAL)</output>
           </div>
-          <input id="depth" name="depth" type="range" class="neo-range" min="{{ min_depth }}" max="{{ max_depth }}" step="2" value="{{ default_depth }}">
+          <input id="depth" name="depth" type="range" class="neo-range sr-only" min="{{ min_depth }}" max="{{ max_depth }}" step="2" value="{{ default_depth }}">
+          <div id="depthElasticSlider" class="elastic-slider-wrapper"></div>
           <div class="range-hint"><span>{{ min_depth }} (FAST)</span><span>{{ default_depth }} (OPTIMAL)</span><span>{{ max_depth }} (DEEP)</span></div>
         </div>
 
-        <button id="submitBtn" class="btn neo-btn-main" type="submit">
-          <span>DETECT SUSPICION LEVEL</span>
-        </button>
+        <div class="venom-stage" id="venomStage">
+          <canvas id="venomHandCanvas" class="venom-canvas" aria-hidden="true"></canvas>
+          <canvas id="venomGlCanvas" class="venom-canvas" aria-hidden="true"></canvas>
+          <button id="submitBtn" class="btn neo-btn-main venom-pill fallback" type="submit">
+            <span>DETECT SUSPICION LEVEL</span>
+          </button>
+        </div>
       </form>
       <div id="error" class="error neo-box-sm" role="alert" hidden></div>
     </section>
@@ -171,7 +182,8 @@
   </footer>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/lottie-web/5.12.2/lottie.min.js"></script>
   <script src="{{ url_for('static', filename='perspective-grid.js') }}"></script>
+  <script src="{{ url_for('static', filename='elastic-slider.js') }}"></script>
+  <script src="{{ url_for('static', filename='venom-button.js') }}"></script>
   <script src="{{ url_for('static', filename='app.js') }}"></script>
 </body>
 </html>
-

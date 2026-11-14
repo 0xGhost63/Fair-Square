@@ -395,10 +395,21 @@ def main():
     args = parser.parse_args()
 
     if args.reset:
-        for f in [STATE_FILE, CHECKPOINT_FILE, FEATURES_CSV]:
-            if os.path.exists(f):
-                os.remove(f)
-                print(f"Deleted {f}")
+        backup_dir = os.path.join(DATA_DIR, "backups")
+        os.makedirs(backup_dir, exist_ok=True)
+        ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+        backed_up = []
+        for src, name in [(CHECKPOINT_FILE, "features_checkpoint"), (STATE_FILE, "train_state"), (FEATURES_CSV, "engine_features")]:
+            if os.path.exists(src):
+                ext = os.path.splitext(src)[1]
+                dst = os.path.join(backup_dir, f"{name}_{ts}{ext}")
+                shutil.copy2(src, dst)
+                backed_up.append(dst)
+                os.remove(src)
+        if backed_up:
+            print(f"[SAFEGUARD] Backed up previous checkpoint files to {backup_dir}/ before resetting:")
+            for b in backed_up:
+                print(f"   -> {b}")
         print("Reset complete. Starting fresh.\n")
 
     print("=" * 60)

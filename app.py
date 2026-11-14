@@ -155,4 +155,3 @@ if __name__ == "__main__":
         fallback_port = 8080
         print(f"Port {port} in use. Retrying on fallback port {fallback_port}...")
         app.run(debug=True, port=fallback_port)
-

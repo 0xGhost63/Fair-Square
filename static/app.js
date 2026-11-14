@@ -47,7 +47,7 @@
     var badge = document.getElementById("verdict");
     badge.textContent = data.verdict;
     badge.style.background = color;
-    badge.style.color = "#000000";
+    badge.style.color = "#ffffff";
     var gauge = document.getElementById("gauge");
     gauge.style.setProperty("--pct", data.suspicion);
     gauge.style.setProperty("--color", color);
@@ -93,7 +93,12 @@
       bar.appendChild(track); bar.appendChild(num); td.appendChild(bar); tr.appendChild(td);
       body.appendChild(tr);
     });
+    if (loading) {
+      loading.hidden = true;
+      loading.style.display = "none";
+    }
     result.hidden = false;
+    result.style.display = "";
   }
 
   var progressTimer = null;
@@ -147,6 +152,7 @@
   function stopCatAnimation() {
     if (catAnim) {
       catAnim.pause();
+      catAnim.goToAndStop(0, true);
     }
   }
 
@@ -162,7 +168,10 @@
 
   form.addEventListener("submit", function (e) {
     e.preventDefault();
-    errorBox.hidden = true; result.hidden = true; loading.hidden = false; button.disabled = true;
+    errorBox.hidden = true; errorBox.style.display = "none";
+    result.hidden = true; result.style.display = "none";
+    loading.hidden = false; loading.style.display = "";
+    button.disabled = true;
     startCatAnimation();
     setCatStatus("INITIALIZING ENGINE PIPELINE...");
 
@@ -220,8 +229,9 @@
           } else if (data.type === "done") {
             es.close();
             stopCatAnimation();
+            if (loading) { loading.hidden = true; loading.style.display = "none"; }
             finishProgressAnimation(function () {
-              loading.hidden = true;
+              if (loading) { loading.hidden = true; loading.style.display = "none"; }
               render(data.result);
               button.disabled = false;
               refreshCacheCount();
@@ -229,9 +239,10 @@
           } else if (data.type === "error") {
             es.close();
             stopCatAnimation();
-            loading.hidden = true;
+            if (loading) { loading.hidden = true; loading.style.display = "none"; }
             errorBox.textContent = data.error || "Analysis error occurred.";
             errorBox.hidden = false;
+            errorBox.style.display = "";
             button.disabled = false;
           }
         } catch (err) {
@@ -246,9 +257,10 @@
           fallbackPost(username, gamesCount, depthVal);
         } else {
           stopCatAnimation();
-          loading.hidden = true;
+          if (loading) { loading.hidden = true; loading.style.display = "none"; }
           errorBox.textContent = "Connection interrupted during analysis. Please try again.";
           errorBox.hidden = false;
+          errorBox.style.display = "";
           button.disabled = false;
         }
       };
@@ -267,7 +279,7 @@
           if (!r.ok) throw new Error(r.data.error || "Something went wrong.");
           finishProgressAnimation(function () {
             stopCatAnimation();
-            loading.hidden = true;
+            if (loading) { loading.hidden = true; loading.style.display = "none"; }
             render(r.data);
             button.disabled = false;
             refreshCacheCount();
@@ -275,9 +287,10 @@
         })
         .catch(function (err) {
           stopCatAnimation();
-          loading.hidden = true;
+          if (loading) { loading.hidden = true; loading.style.display = "none"; }
           errorBox.textContent = err.message;
           errorBox.hidden = false;
+          errorBox.style.display = "";
           button.disabled = false;
         });
     }

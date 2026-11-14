@@ -31,7 +31,7 @@ Kaggle provides **100% free** cloud compute (30 hours/week, 30 GB RAM, fast ~200
 
 #### **Cell 1: Clone Repository & Install Dependencies**
 ```bash
-!git clone https://github.com/your-username/Fair-Square.git
+!git clone https://github.com/0xGhost63/Fair-Square.git
 %cd Fair-Square
 !pip install -r requirements.txt
 ```

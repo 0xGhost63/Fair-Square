@@ -1,0 +1,695 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>FAIR SQUARE — Prototype Lab (PvP, Anomaly Board &amp; XAI)</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700;900&family=Outfit:wght@600;800;900&display=swap" rel="stylesheet">
+  <link rel="icon" type="image/png" href="{{ url_for('static', filename='favicon.png') }}">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  <div class="bg-grid-overlay" aria-hidden="true"></div>
+
+  <!-- Top Navigation Bar -->
+  <header class="topbar neo-box-sm">
+    <div class="brand">
+      <div class="brand-icon">FS</div>
+      <div class="brand-text">
+        <span class="brand-title">FAIR<span class="highlight-text">SQUARE</span></span>
+        <span class="badge lab-badge">PROTOTYPE LAB</span>
+      </div>
+    </div>
+
+    <!-- Mode Selector Tabs -->
+    <nav class="mode-nav">
+      <button id="tabCompare" type="button" class="tab-btn active">
+        <span class="tab-icon"><i class="bi bi-arrow-left-right"></i></span>
+        <span class="tab-label">PLAYER VS PLAYER</span>
+      </button>
+      <button id="tabSingle" type="button" class="tab-btn">
+        <span class="tab-icon"><i class="bi bi-person-fill"></i></span>
+        <span class="tab-label">SINGLE PLAYER</span>
+      </button>
+    </nav>
+
+    <!-- Theme & Info Bar -->
+    <div class="topbar-actions">
+      <span class="cache-pill" title="Stockfish-analyzed games stored in local SQLite cache">
+        <i class="bi bi-lightning-charge-fill"></i> <span id="cachedCount">{{ cached_games }}</span> CACHED
+      </span>
+      <button id="themeToggleBtn" type="button" class="theme-toggle-btn" aria-label="Toggle Dark / Light Theme" title="Toggle Theme">
+        <i class="bi bi-sun-fill theme-icon" id="themeIcon"></i>
+        <span class="theme-text" id="themeText">LIGHT</span>
+      </button>
+    </div>
+  </header>
+
+  <main class="container">
+
+    <!-- Hero Section -->
+    <section class="hero">
+      <div class="sticker-row">
+        <span class="sticker cyan-sticker">SIDE-BY-SIDE DIFFERENTIAL</span>
+        <span class="sticker yellow-sticker">INTERACTIVE ANOMALY BOARD</span>
+        <span class="sticker pink-sticker">EXPLAINABLE AI (XAI)</span>
+      </div>
+      <h1 class="hero-title" id="heroTitle">
+        HEAD-TO-HEAD <span class="text-bg-yellow">TACTICAL</span> <span class="text-bg-pink">DIFFERENTIAL</span>
+      </h1>
+      <p class="hero-sub" id="heroSub">
+        Directly contrast two Chess.com players side-by-side with explainable feature attribution, move-by-move anomaly inspection, and real-time Stockfish telemetry.
+      </p>
+    </section>
+
+    <!-- ================================================================= -->
+    <!-- VIEW 1: PLAYER VS PLAYER COMPARE (DEFAULT)                        -->
+    <!-- ================================================================= -->
+    <div id="compareViewWrapper">
+      <!-- Quick Match-Up Presets -->
+      <section class="presets-section neo-box-sm">
+        <div class="presets-header">
+          <span class="dev-tag"><i class="bi bi-lightning-charge-fill me-1"></i> INSTANT DEMO MATCH-UPS</span>
+          <span class="presets-hint">Click any preset to auto-load tested accounts:</span>
+        </div>
+        <div class="presets-grid">
+          {% for p in compare_presets %}
+            <button type="button" class="compare-preset-card" data-a="{{ p.player_a }}" data-b="{{ p.player_b }}">
+              <div class="preset-tag-row">
+                <span class="preset-pill">{{ p.badge }}</span>
+              </div>
+              <strong class="preset-title">{{ p.title }}</strong>
+              <span class="preset-desc">{{ p.desc }}</span>
+            </button>
+          {% endfor %}
+        </div>
+      </section>
+
+      <!-- Dual Player Input Form -->
+      <section class="card form-card neo-box">
+        <form id="compareForm" autocomplete="off">
+          <div class="battle-input-grid">
+            <!-- Player A (Cyan Team) -->
+            <div class="player-input-card player-a-card neo-box-sm">
+              <div class="card-side-tag cyan-tag">PLAYER A (BASELINE)</div>
+              <label for="playerAInput" class="neo-label">CHESS.COM USERNAME</label>
+              <div class="input-wrapper">
+                <span class="input-prefix prefix-cyan">@</span>
+                <input id="playerAInput" type="text" class="neo-input" placeholder="e.g. northernlion" required maxlength="40">
+              </div>
+              <div class="quick-chips">
+                <span class="quick-chip-label">Suggestions:</span>
+                {% for acc in test_accounts.clean %}
+                  <button type="button" class="mini-chip chip-cyan" data-target="playerA" data-user="{{ acc.username }}">{{ acc.username }}</button>
+                {% endfor %}
+              </div>
+            </div>
+
+            <!-- VS Badge -->
+            <div class="vs-divider">
+              <div class="vs-circle">VS</div>
+            </div>
+
+            <!-- Player B (Pink Team) -->
+            <div class="player-input-card player-b-card neo-box-sm">
+              <div class="card-side-tag pink-tag">PLAYER B (TARGET)</div>
+              <label for="playerBInput" class="neo-label">CHESS.COM USERNAME</label>
+              <div class="input-wrapper">
+                <span class="input-prefix prefix-pink">@</span>
+                <input id="playerBInput" type="text" class="neo-input" placeholder="e.g. ChessDunkin" required maxlength="40">
+              </div>
+              <div class="quick-chips">
+                <span class="quick-chip-label">Suggestions:</span>
+                {% for acc in test_accounts.banned %}
+                  <button type="button" class="mini-chip chip-pink" data-target="playerB" data-user="{{ acc.username }}">{{ acc.username }}</button>
+                {% endfor %}
+              </div>
+            </div>
+          </div>
+
+          <!-- Shared Settings -->
+          <div class="form-settings-row">
+            <div class="form-group flex-1">
+              <div class="slider-row">
+                <label for="compareGamesSlider" class="neo-label">RECENT GAMES PER PLAYER</label>
+                <output id="compareGamesValue" class="neo-pill">20 GAMES</output>
+              </div>
+              <input id="compareGamesSlider" type="range" class="neo-range" min="{{ min_games }}" max="50" step="10" value="20">
+              <div class="range-hint"><span>10 (FAST)</span><span>20 (OPTIMAL)</span><span>50 (DEEP AUDIT)</span></div>
+            </div>
+          </div>
+
+          <button id="compareSubmitBtn" class="btn neo-btn-main btn-battle" type="submit">
+            <i class="bi bi-arrow-left-right me-1"></i> <span>LAUNCH HEAD-TO-HEAD COMPARISON</span>
+          </button>
+        </form>
+        <div id="compareError" class="error neo-box-sm" role="alert" hidden></div>
+      </section>
+
+      <!-- Dual Live Progress Section -->
+      <section id="compareLoading" class="loading-dual neo-box" hidden>
+        <h3 class="loading-dual-title">EVALUATING HEAD-TO-HEAD MATCH-UP</h3>
+        <p id="compareStatusText" class="loading-caption">Initializing analysis stream...</p>
+
+        <div class="dual-progress-grid">
+          <!-- Player A Progress -->
+          <div class="player-progress-box player-a-box neo-box-sm">
+            <div class="player-box-header">
+              <span class="team-badge cyan-team">PLAYER A</span>
+              <strong id="progUserA">@playerA</strong>
+            </div>
+            <div class="progress-track">
+              <div id="progBarA" class="progress-fill fill-cyan" style="width: 0%;"></div>
+            </div>
+            <div class="progress-meta">
+              <span id="progCountA">0 / 20 games</span>
+              <span id="progOppA" class="prog-opp">-</span>
+            </div>
+          </div>
+
+          <!-- Player B Progress -->
+          <div class="player-progress-box player-b-box neo-box-sm">
+            <div class="player-box-header">
+              <span class="team-badge pink-team">PLAYER B</span>
+              <strong id="progUserB">@playerB</strong>
+            </div>
+            <div class="progress-track">
+              <div id="progBarB" class="progress-fill fill-pink" style="width: 0%;"></div>
+            </div>
+            <div class="progress-meta">
+              <span id="progCountB">0 / 20 games</span>
+              <span id="progOppB" class="prog-opp">-</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Comparison Results Dashboard -->
+      <section id="compareResult" class="card neo-box compare-dashboard" hidden>
+        <!-- Confrontation Banner -->
+        <div id="confrontationBanner" class="confrontation-banner neo-box-sm">
+          <div class="banner-icon" id="bannerIcon"><i class="bi bi-shield-check"></i></div>
+          <div class="banner-body">
+            <h3 class="banner-heading" id="bannerHeading">DIFFERENTIAL ANALYSIS COMPLETE</h3>
+            <p class="banner-sub" id="bannerSub">Evaluating metric delta...</p>
+          </div>
+        </div>
+
+        <!-- Dual Gauges -->
+        <div class="dual-gauges-row">
+          <!-- Player A Card -->
+          <div class="player-result-card card-cyan neo-box-sm">
+            <div class="result-card-header">
+              <span class="team-pill cyan-pill">PLAYER A</span>
+              <h2 id="resNameA" class="result-player-name">@playerA</h2>
+              <span id="resRatingA" class="result-player-rating">1450 ELO</span>
+            </div>
+            <div class="gauge-wrapper">
+              <div id="gaugeA" class="gauge neo-gauge">
+                <div class="gauge-inner">
+                  <span id="scoreTextA">0%</span>
+                  <small>SUSPICION</small>
+                </div>
+              </div>
+            </div>
+            <div id="resVerdictA" class="verdict-badge">LOW SUSPICION</div>
+            <p id="resIntervalA" class="res-interval-text"></p>
+          </div>
+
+          <!-- Center Delta Card -->
+          <div class="delta-center-card neo-box-sm">
+            <span class="delta-label">DIFFERENTIAL DELTA</span>
+            <div class="delta-value-box">
+              <span id="deltaSign" class="delta-sign">+</span>
+              <span id="deltaValue" class="delta-number">0.0%</span>
+            </div>
+            <span class="delta-sub" id="deltaSubText">Suspicion disparity</span>
+            <div class="delta-details">
+              <div class="delta-row">
+                <span>Top-1 Match Gap:</span>
+                <strong id="deltaTop1">0%</strong>
+              </div>
+              <div class="delta-row">
+                <span>ACPL Difference:</span>
+                <strong id="deltaAcpl">0 cp</strong>
+              </div>
+              <div class="delta-row">
+                <span>Blunder Gap:</span>
+                <strong id="deltaBlunder">0%</strong>
+              </div>
+            </div>
+          </div>
+
+          <!-- Player B Card -->
+          <div class="player-result-card card-pink neo-box-sm">
+            <div class="result-card-header">
+              <span class="team-pill pink-pill">PLAYER B</span>
+              <h2 id="resNameB" class="result-player-name">@playerB</h2>
+              <span id="resRatingB" class="result-player-rating">1500 ELO</span>
+            </div>
+            <div class="gauge-wrapper">
+              <div id="gaugeB" class="gauge neo-gauge">
+                <div class="gauge-inner">
+                  <span id="scoreTextB">0%</span>
+                  <small>SUSPICION</small>
+                </div>
+              </div>
+            </div>
+            <div id="resVerdictB" class="verdict-badge">ELEVATED ANOMALY</div>
+            <p id="resIntervalB" class="res-interval-text"></p>
+          </div>
+        </div>
+
+        <!-- ============================================================= -->
+        <!-- FEATURE: AI GRANDMASTER ARBITER EXECUTIVE CASE BRIEF (OPENROUTER) -->
+        <!-- ============================================================= -->
+        <div class="ai-brief-card neo-box-sm">
+          <div class="ai-brief-header">
+            <div class="ai-title-group">
+              <span class="badge lab-badge badge-ai">OPENROUTER • LLAMA 3.3 70B</span>
+              <h3 class="ai-card-title"><i class="bi bi-robot me-1"></i> AI CHIEF ARBITER EXECUTIVE CASE BRIEF</h3>
+            </div>
+            <button id="btnAiBriefCompare" type="button" class="ai-btn neo-box-sm">
+              <i class="bi bi-stars me-1"></i> <span>GENERATE COMPARATIVE ARBITER REPORT</span>
+            </button>
+          </div>
+          <p class="ai-card-subtitle">
+            Generates an authoritative, 3-paragraph regulatory case brief evaluating the statistical disparity, tactical complexity, and recommended platform action.
+          </p>
+          <div id="aiBriefBoxCompare" class="ai-brief-content" hidden>
+            <div id="aiBriefTextCompare" class="ai-markdown-body"></div>
+          </div>
+        </div>
+
+        <!-- ============================================================= -->
+        <!-- FEATURE 2: EXPLAINABLE AI (XAI) WATERFALL ATTRIBUTION SECTION -->
+        <!-- ============================================================= -->
+        <div class="xai-waterfall-section neo-box-sm">
+          <div class="xai-header">
+            <div class="xai-title-wrap">
+              <span class="badge lab-badge">EXPLAINABLE AI (XAI)</span>
+              <h3 class="xai-section-title"><i class="bi bi-bar-chart-line-fill me-1"></i> SUSPICION ATTRIBUTION WATERFALL</h3>
+            </div>
+            <p class="xai-subtitle">
+              Deconstructing why each player received their verdict. Horizontal bars indicate the exact percentage shift away from the clean human baseline (5.0%).
+            </p>
+          </div>
+
+          <div class="dual-waterfall-grid">
+            <!-- Waterfall Player A -->
+            <div class="waterfall-box waterfall-a neo-box-sm">
+              <div class="waterfall-box-header">
+                <span class="team-pill cyan-pill">PLAYER A</span>
+                <strong id="wfUserA">@playerA</strong>
+              </div>
+              <div id="waterfallBarsA" class="waterfall-bars"></div>
+            </div>
+
+            <!-- Waterfall Player B -->
+            <div class="waterfall-box waterfall-b neo-box-sm">
+              <div class="waterfall-box-header">
+                <span class="team-pill pink-pill">PLAYER B</span>
+                <strong id="wfUserB">@playerB</strong>
+              </div>
+              <div id="waterfallBarsB" class="waterfall-bars"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Metric Battle Bars -->
+        <div class="metric-battle-section neo-box-sm">
+          <h3 class="battle-section-title"><i class="bi bi-activity me-1"></i> METRIC BATTLE BREAKDOWN</h3>
+          
+          <!-- Battle Row: ACPL -->
+          <div class="battle-row">
+            <div class="battle-label-row">
+              <strong id="barValAcplA" class="battle-val cyan-txt">0 CP</strong>
+              <span class="battle-metric-name">AVG CENTIPAWN LOSS (LOWER = MORE ENGINE-LIKE)</span>
+              <strong id="barValAcplB" class="battle-val pink-txt">0 CP</strong>
+            </div>
+            <div class="battle-bar-track">
+              <div id="barAcplA" class="battle-bar-fill fill-cyan" style="width: 50%;"></div>
+              <div id="barAcplB" class="battle-bar-fill fill-pink" style="width: 50%;"></div>
+            </div>
+          </div>
+
+          <!-- Battle Row: Top-1 Match -->
+          <div class="battle-row">
+            <div class="battle-label-row">
+              <strong id="barValTop1A" class="battle-val cyan-txt">0%</strong>
+              <span class="battle-metric-name">STOCKFISH TOP-1 MATCH RATE (HIGHER = MORE SUSPICIOUS)</span>
+              <strong id="barValTop1B" class="battle-val pink-txt">0%</strong>
+            </div>
+            <div class="battle-bar-track">
+              <div id="barTop1A" class="battle-bar-fill fill-cyan" style="width: 50%;"></div>
+              <div id="barTop1B" class="battle-bar-fill fill-pink" style="width: 50%;"></div>
+            </div>
+          </div>
+
+          <!-- Battle Row: Blunder Rate -->
+          <div class="battle-row">
+            <div class="battle-label-row">
+              <strong id="barValBlunderA" class="battle-val cyan-txt">0%</strong>
+              <span class="battle-metric-name">BLUNDER FREQUENCY (>200 CP LOSS, LOWER = ABNORMAL)</span>
+              <strong id="barValBlunderB" class="battle-val pink-txt">0%</strong>
+            </div>
+            <div class="battle-bar-track">
+              <div id="barBlunderA" class="battle-bar-fill fill-cyan" style="width: 50%;"></div>
+              <div id="barBlunderB" class="battle-bar-fill fill-pink" style="width: 50%;"></div>
+            </div>
+          </div>
+
+          <!-- Battle Row: Bayesian Posterior Confidence -->
+          <div class="battle-row">
+            <div class="battle-label-row">
+              <strong id="barValBayesA" class="battle-val cyan-txt">0%</strong>
+              <span class="battle-metric-name">BAYESIAN POSTERIOR CONFIDENCE (π₀ = 0.01)</span>
+              <strong id="barValBayesB" class="battle-val pink-txt">0%</strong>
+            </div>
+            <div class="battle-bar-track">
+              <div id="barBayesA" class="battle-bar-fill fill-cyan" style="width: 50%;"></div>
+              <div id="barBayesB" class="battle-bar-fill fill-pink" style="width: 50%;"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Comparative Game Breakdown Tables with Move Inspector Action -->
+        <div class="compare-tables-section">
+          <div class="tables-tab-bar">
+            <button id="btnTableA" type="button" class="table-tab-btn active">GAMES: <span id="tabUserA">@playerA</span></button>
+            <button id="btnTableB" type="button" class="table-tab-btn">GAMES: <span id="tabUserB">@playerB</span></button>
+          </div>
+
+          <!-- Table Player A -->
+          <div id="tableWrapperA" class="table-responsive neo-box-sm">
+            <table class="games-table">
+              <thead>
+                <tr>
+                  <th>DATE</th>
+                  <th>OPPONENT</th>
+                  <th>SPEED</th>
+                  <th>RATING</th>
+                  <th>ACPL</th>
+                  <th>TOP-1</th>
+                  <th>SUSPICION</th>
+                  <th>ACTION</th>
+                </tr>
+              </thead>
+              <tbody id="gamesBodyA"></tbody>
+            </table>
+          </div>
+
+          <!-- Table Player B -->
+          <div id="tableWrapperB" class="table-responsive neo-box-sm" hidden>
+            <table class="games-table">
+              <thead>
+                <tr>
+                  <th>DATE</th>
+                  <th>OPPONENT</th>
+                  <th>SPEED</th>
+                  <th>RATING</th>
+                  <th>ACPL</th>
+                  <th>TOP-1</th>
+                  <th>SUSPICION</th>
+                  <th>ACTION</th>
+                </tr>
+              </thead>
+              <tbody id="gamesBodyB"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- ================================================================= -->
+    <!-- VIEW 2: SINGLE PLAYER ANALYSIS (POLISHED)                         -->
+    <!-- ================================================================= -->
+    <div id="singleViewWrapper" hidden>
+      <section class="card form-card neo-box">
+        <form id="singleForm" autocomplete="off">
+          <div class="form-group">
+            <label for="singleUsername" class="neo-label">CHESS.COM USERNAME</label>
+            <div class="input-wrapper">
+              <span class="input-prefix">@</span>
+              <input id="singleUsername" type="text" class="neo-input" placeholder="Enter your chess.com username (like 0xGhost63)" required maxlength="40">
+            </div>
+          </div>
+
+          <!-- Dev Quick Test -->
+          <div class="dev-quick-test neo-box-sm">
+            <div class="dev-header">
+              <span class="dev-tag">QUICK VERIFICATION PRESETS</span>
+            </div>
+            <div class="test-chips-group">
+              <span class="chips-category clean-category">CLEAN:</span>
+              {% for acc in test_accounts.clean %}
+                <button type="button" class="test-chip clean-chip" data-single-user="{{ acc.username }}">{{ acc.username }}</button>
+              {% endfor %}
+            </div>
+            <div class="test-chips-group">
+              <span class="chips-category banned-category">BANNED:</span>
+              {% for acc in test_accounts.banned %}
+                <button type="button" class="test-chip banned-chip" data-single-user="{{ acc.username }}">{{ acc.username }}</button>
+              {% endfor %}
+            </div>
+          </div>
+
+          <div class="form-group">
+            <div class="slider-row">
+              <label for="singleGamesSlider" class="neo-label">GAMES TO ANALYZE</label>
+              <output id="singleGamesValue" class="neo-pill">20 GAMES</output>
+            </div>
+            <input id="singleGamesSlider" type="range" class="neo-range" min="{{ min_games }}" max="50" step="10" value="20">
+            <div class="range-hint"><span>10 (QUICK)</span><span>20 (OPTIMAL)</span><span>50 (THOROUGH)</span></div>
+          </div>
+
+          <button id="singleSubmitBtn" class="btn neo-btn-main" type="submit">
+            <span>DETECT SUSPICION LEVEL</span>
+          </button>
+        </form>
+        <div id="singleError" class="error neo-box-sm" role="alert" hidden></div>
+      </section>
+
+      <!-- Single Loading -->
+      <section id="singleLoading" class="loading-simple neo-box-sm" hidden>
+        <div class="cat-simple-spinner"></div>
+        <p id="singleLoadingCaption" class="loading-caption">Fetching games from Chess.com...</p>
+        <div class="progress-track">
+          <div id="singleProgressBar" class="progress-fill fill-yellow" style="width: 0%;"></div>
+        </div>
+      </section>
+
+      <!-- Single Result -->
+      <section id="singleResult" class="card neo-box" hidden>
+        <div class="result-top">
+          <div id="singleGauge" class="gauge neo-gauge">
+            <div class="gauge-inner">
+              <span id="singleScoreText">0%</span>
+              <small>SUSPICION</small>
+            </div>
+          </div>
+          <div class="summary">
+            <div class="player-header">
+              <h2 id="singlePlayerName">@PLAYER</h2>
+              <span id="singleVerdict" class="badge neo-badge">LOW SUSPICION</span>
+            </div>
+            <p id="singleInterval" class="muted-text"></p>
+            <div class="stats-grid">
+              <div class="stat-box yellow-bg">
+                <strong id="singleStatScored">0</strong>
+                <span>GAMES SCORED</span>
+              </div>
+              <div class="stat-box cyan-bg">
+                <strong id="singleStatRating">0</strong>
+                <span>AVG RATING</span>
+              </div>
+              <div class="stat-box pink-bg">
+                <strong id="singleStatFlagged">0</strong>
+                <span>FLAGGED GAMES</span>
+              </div>
+              <div class="stat-box">
+                <strong id="singleStatAcpl">-</strong>
+                <span>AVG ACPL</span>
+              </div>
+              <div class="stat-box">
+                <strong id="singleStatTop1">-</strong>
+                <span>TOP-1 MATCH</span>
+              </div>
+              <div class="stat-box">
+                <strong id="singleStatBlunder">-</strong>
+                <span>BLUNDER RATE</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Single Player AI Arbiter Case Brief -->
+        <div class="ai-brief-card neo-box-sm" style="margin-bottom: 24px;">
+          <div class="ai-brief-header">
+            <div class="ai-title-group">
+              <span class="badge lab-badge badge-ai">OPENROUTER • LLAMA 3.3 70B</span>
+              <h3 class="ai-card-title"><i class="bi bi-robot me-1"></i> AI CHIEF ARBITER EXECUTIVE BRIEF</h3>
+            </div>
+            <button id="btnAiBriefSingle" type="button" class="ai-btn neo-box-sm">
+              <i class="bi bi-stars me-1"></i> <span>GENERATE ARBITER BRIEF</span>
+            </button>
+          </div>
+          <p class="ai-card-subtitle">
+            Generates an authoritative, 3-paragraph regulatory case brief evaluating the statistical disparity, tactical complexity, and recommended platform action.
+          </p>
+          <div id="aiBriefBoxSingle" class="ai-brief-content" hidden>
+            <div id="aiBriefTextSingle" class="ai-markdown-body"></div>
+          </div>
+        </div>
+
+        <!-- Single Player XAI Waterfall -->
+        <div class="xai-waterfall-section neo-box-sm" style="margin-bottom: 24px;">
+          <div class="xai-header">
+            <span class="badge lab-badge">EXPLAINABLE AI (XAI)</span>
+            <h3 class="xai-section-title"><i class="bi bi-search me-1"></i> WHY WAS THIS PLAYER FLAGGED?</h3>
+            <p class="xai-subtitle">Direct metric attribution breaking down how the model formed this score from clean baseline expectations.</p>
+          </div>
+          <div id="singleWaterfallBars" class="waterfall-bars"></div>
+        </div>
+
+        <div class="table-responsive neo-box-sm">
+          <table class="games-table">
+            <thead>
+              <tr>
+                <th>DATE</th>
+                <th>OPPONENT</th>
+                <th>SPEED</th>
+                <th>RATING</th>
+                <th>ACPL</th>
+                <th>TOP-1</th>
+                <th>SUSPICION</th>
+                <th>ACTION</th>
+              </tr>
+            </thead>
+            <tbody id="singleGamesBody"></tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+
+    <!-- Legal & Responsible AI Footer -->
+    <footer class="responsible-footer neo-box-sm">
+      <div class="footer-badge">RESPONSIBLE AI DIRECTIVE</div>
+      <p>
+        Fair Square outputs a calibrated <strong>statistical suspicion indicator</strong>, not definitive legal proof of guilt. Intermediate results serve as an audit trigger for tournament directors and platform arbiters.
+      </p>
+    </footer>
+
+  </main>
+
+  <!-- ================================================================= -->
+  <!-- FEATURE 1: INTERACTIVE MOVE-BY-MOVE ANOMALY BOARD (FULLSCREEN)     -->
+  <!-- ================================================================= -->
+  <div id="boardModal" class="fullscreen-inspector" hidden style="display: none;">
+    <div class="theater-workspace">
+      <!-- Fullscreen Topbar -->
+      <header class="theater-topbar">
+        <div class="theater-left">
+          <button id="modalCloseBtn" type="button" class="theater-btn theater-back-btn neo-box-sm" title="Exit Fullscreen (Esc)">
+            <i class="bi bi-arrow-left me-1"></i>
+            <span>BACK TO AUDIT LAB</span>
+          </button>
+          <span class="badge lab-badge">FULLSCREEN ANOMALY INSPECTOR</span>
+        </div>
+
+        <div class="theater-center">
+          <h2 id="modalGameTitle" class="theater-title">GAME ANALYSIS</h2>
+          <span id="modalGameSub" class="theater-subtitle">Loading move telemetry...</span>
+        </div>
+
+        <div class="theater-right">
+          <a id="modalNewTabBtn" href="#" target="_blank" class="theater-btn theater-tab-btn neo-box-sm" title="Open this analysis in a separate browser tab">
+            <i class="bi bi-box-arrow-up-right me-1"></i>
+            <span>OPEN IN SEPARATE TAB</span>
+          </a>
+          <button id="modalCloseIconBtn" type="button" class="theater-icon-btn neo-box-sm" title="Close (Esc)">
+            <i class="bi bi-x-lg"></i>
+          </button>
+        </div>
+      </header>
+
+      <!-- Main Fullscreen Stage -->
+      <div class="theater-body">
+        <!-- Left Column: The Interactive Board -->
+        <div class="board-column">
+          <div class="board-wrapper">
+            <div id="chessboard" class="chessboard neo-box-sm"></div>
+          </div>
+          
+          <!-- Board Controls Bar -->
+          <div class="board-controls-bar">
+            <button id="btnFirst" type="button" class="ctrl-btn neo-box-sm" title="First move"><i class="bi bi-skip-start-fill"></i></button>
+            <button id="btnPrev" type="button" class="ctrl-btn neo-box-sm" title="Previous move (Left arrow)"><i class="bi bi-chevron-left"></i></button>
+            <button id="btnPlay" type="button" class="ctrl-btn neo-box-sm" title="Auto play / Pause"><i class="bi bi-play-fill me-1"></i> <span>Play</span></button>
+            <button id="btnNext" type="button" class="ctrl-btn neo-box-sm" title="Next move (Right arrow)"><i class="bi bi-chevron-right"></i></button>
+            <button id="btnLast" type="button" class="ctrl-btn neo-box-sm" title="Last move"><i class="bi bi-skip-end-fill"></i></button>
+          </div>
+          <div class="board-hint-text">Tip: Use <strong>Left / Right Arrow Keys</strong> on your keyboard to step through moves.</div>
+        </div>
+
+        <!-- Right Column: Move Telemetry & Move List -->
+        <div class="telemetry-column">
+          <!-- Active Move Card -->
+          <div class="active-move-card neo-box-sm">
+            <div class="move-card-header">
+              <strong id="activeMoveNum" class="active-move-title">Move 1</strong>
+              <span id="activeMoveTagPill" class="tag-pill tag-human"><i class="bi bi-circle-fill me-1"></i> NATURAL HUMAN MOVE</span>
+            </div>
+
+            <div class="telemetry-stats-row">
+              <div class="tele-stat">
+                <span class="tele-label">EVAL (STOCKFISH 16)</span>
+                <strong id="activeEval" class="tele-val">+0.00</strong>
+              </div>
+              <div class="tele-stat">
+                <span class="tele-label">CENTIPAWN LOSS</span>
+                <strong id="activeLoss" class="tele-val">0 CP</strong>
+              </div>
+              <div class="tele-stat">
+                <span class="tele-label">DECISION ENTROPY (H)</span>
+                <strong id="activeEntropy" class="tele-val">0.00</strong>
+              </div>
+            </div>
+
+            <p id="activeMoveReason" class="move-reason-text">Select a move to inspect engine telemetry.</p>
+
+            <!-- AI Forensic Move Coach Button & Output -->
+            <div class="ai-move-coach-wrap">
+              <button id="btnAiCoach" type="button" class="ai-btn-sm neo-box-sm">
+                <i class="bi bi-cpu-fill me-1"></i> <span>ASK AI FORENSIC COACH: WHY IS THIS MOVE SUPERHUMAN?</span>
+              </button>
+              <div id="aiCoachBox" class="ai-coach-bubble neo-box-sm" hidden>
+                <strong class="coach-title">Grandmaster Forensic Commentary:</strong>
+                <p id="aiCoachText" class="coach-text"></p>
+              </div>
+            </div>
+          </div>
+
+          <!-- Move List Filter & Legend -->
+          <div class="moves-legend">
+            <span class="legend-chip chip-anomaly"><i class="bi bi-circle-fill text-anomaly"></i> Anomaly Move</span>
+            <span class="legend-chip chip-forced"><i class="bi bi-circle-fill text-forced"></i> Forced / Recapture</span>
+            <span class="legend-chip chip-human"><i class="bi bi-circle-fill text-human"></i> Human Move</span>
+            <span class="legend-chip chip-blunder"><i class="bi bi-circle-fill text-blunder"></i> Blunder</span>
+          </div>
+
+          <!-- Scrollable Move List -->
+          <div class="move-list-scroll neo-box-sm">
+            <div id="movesListContainer" class="moves-grid"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="{{ url_for('static', filename='app.js') }}"></script>
+</body>
+</html>

@@ -44,3 +44,8 @@ Thumbs.db
 # Planning
 gameplan.md
 prep.md
+
+# API Keys & Secrets
+.env
+*.env
+.env
