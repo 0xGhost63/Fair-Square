@@ -49,3 +49,9 @@ prep.md
 .env
 *.env
 .env
+
+# Local binaries, datasets, caches, and model artifacts
+stockfish.exe
+data/
+models/
+Old Models/

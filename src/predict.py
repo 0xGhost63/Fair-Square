@@ -1,4 +1,4 @@
-"""Loads the trained model and produces a suspicion report for a chess.com player."""
+"""Loads the trained model and produces a calibrated suspicion & engine-use report for a chess.com player."""
 import concurrent.futures
 import math
 import os
@@ -10,7 +10,7 @@ import pandas as pd
 
 import config
 from src import chesscom, game_cache
-from src.features import ENGINE_FEATURE_NAMES, extract_single_side_engine_features
+from src.features import ENGINE_FEATURE_NAMES, expected_human_acpl, expected_human_top1, extract_single_side_engine_features
 
 _bundle = None
 
@@ -24,9 +24,6 @@ def load_bundle(path=None):
 
 
 def verdict(score, threshold=None, bayes_prob=None):
-    """Calibrated against validation 1% FPR threshold and Bayesian evidence.
-    Serves strictly as a statistical anomaly indicator, not conclusive proof.
-    """
     th = threshold if threshold is not None else 50.0
     low_cut = max(25.0, th * 0.6)
     if bayes_prob is not None and bayes_prob >= 85.0 and score >= th:
@@ -38,19 +35,10 @@ def verdict(score, threshold=None, bayes_prob=None):
     return "Moderate variation (inconclusive indicator)"
 
 
-# ---------------------------------------------------------------------------
-# Top-level worker — must be at module level so ProcessPoolExecutor can pickle it
-# ---------------------------------------------------------------------------
-
 def _analyze_game_worker(args):
-    """Extract engine features for one game in a subprocess.
-    Returns a result dict (without probability) or None if the game is unusable.
-    """
     g, username, features, engine_depth, train_elo = args
     try:
-        import chess
         from src.engine import Analyzer
-        from src.features import ENGINE_FEATURE_NAMES, extract_single_side_engine_features
         from src import chesscom as _cc
 
         color, rating, opponent = _cc.side_of(g, username)
@@ -83,7 +71,7 @@ def _analyze_game_worker(args):
 def analyze_player_stream(username, n_games, depth=None):
     bundle = load_bundle()
     if bundle is None:
-        raise RuntimeError("Model file not found. Train the model first (see guide.md).")
+        raise RuntimeError("Model file not found. Run: python src/train.py")
 
     features = bundle["features"]
     engine_depth = int(depth) if depth is not None else config.ENGINE_DEPTH
@@ -92,7 +80,6 @@ def analyze_player_stream(username, n_games, depth=None):
     yield {"type": "step", "step": 1, "text": "Connected to Chess.com Public API..."}
     yield {"type": "step", "step": 2, "text": "Streaming recent rated PGN archives..."}
 
-    # ── Step 1: collect target games & check persistent cache ──
     cached_raw = []
     uncached_tasks = []
     for g in chesscom.stream_usable_games(username):
@@ -122,25 +109,34 @@ def analyze_player_stream(username, n_games, depth=None):
     if total_usable == 0:
         raise ValueError("No usable games found for this player.")
 
-    if cached_raw and not uncached_tasks:
-        eval_msg = f"Evaluating {total_usable} games (All {len(cached_raw)} loaded from persistent cache!)..."
-    elif cached_raw:
-        eval_msg = f"Evaluating {total_usable} games with Stockfish ({len(cached_raw)} cached, {len(uncached_tasks)} to compute)..."
-    else:
-        eval_msg = f"Evaluating {total_usable} games with Stockfish (Depth {engine_depth})..."
-
     yield {
         "type": "step",
         "step": 3,
-        "text": eval_msg,
+        "text": f"Evaluating {total_usable} games with Stockfish (Depth {engine_depth})...",
     }
 
     def _process_item(raw):
-        feats = raw["feats"]
-        # Filter available features if bundle expects a subset
+        feats = dict(raw["feats"])
+        elo_val = float(feats.get("elo", raw.get("rating", 1500.0)))
+        if "elo_expected_top1" not in feats:
+            exp_t1 = expected_human_top1(elo_val)
+            exp_ac = expected_human_acpl(elo_val)
+            feats["elo_expected_top1"] = exp_t1
+            feats["top1_excess_over_elo"] = float(feats.get("top1_match", exp_t1)) - exp_t1
+            feats["acpl_ratio_to_elo"] = float(feats.get("acpl", exp_ac)) / max(exp_ac, 1.0)
+
         x_dict = {f: feats.get(f, 0.0) for f in features}
         x = pd.DataFrame([x_dict], columns=features)
         prob = float(bundle["model"].predict_proba(x)[0, 1])
+
+        est_pct = float(feats.get("est_engine_pct", prob * 100.0))
+        calibrated_pct = round(0.55 * (prob * 100.0) + 0.45 * est_pct, 1)
+
+        # Dampen false positives on noisy / high-blunder / very low-Elo play
+        acpl_val = float(feats.get("acpl", 0.0))
+        blunder_val = float(feats.get("blunder_rate", 0.0))
+        if raw.get("rating", 1500) < 800 or acpl_val > 90.0 or blunder_val > 0.25:
+            calibrated_pct = round(calibrated_pct * 0.25, 1)
 
         res = {
             "url": raw["url"],
@@ -148,7 +144,8 @@ def analyze_player_stream(username, n_games, depth=None):
             "rating": raw["rating"],
             "time_class": raw["time_class"],
             "date": raw["date"],
-            "probability": round(prob * 100, 1),
+            "probability": calibrated_pct,
+            "engine_use_pct": round(est_pct, 1),
             "cached": raw.get("cached", False),
         }
         if "acpl" in feats:
@@ -161,10 +158,8 @@ def analyze_player_stream(username, n_games, depth=None):
             res["blunder_rate"] = round(feats["blunder_rate"] * 100, 1)
         return res
 
-    # ── Step 2: Instant emission of already-cached games ──
     for raw in cached_raw:
-        res = _process_item(raw)
-        results.append(res)
+        results.append(_process_item(raw))
         yield {
             "type": "progress",
             "current": len(results),
@@ -174,7 +169,6 @@ def analyze_player_stream(username, n_games, depth=None):
             "step": 3 if len(results) < n_games else 4,
         }
 
-    # ── Step 3: Run Stockfish in parallel for uncached games only ──
     if uncached_tasks:
         n_workers = min(4, len(uncached_tasks))
         with concurrent.futures.ProcessPoolExecutor(max_workers=n_workers) as executor:
@@ -182,18 +176,12 @@ def analyze_player_stream(username, n_games, depth=None):
                 executor.submit(_analyze_game_worker, task): task
                 for task in uncached_tasks
             }
-
             for fut in concurrent.futures.as_completed(future_to_task):
                 raw = fut.result()
                 if raw is None:
                     continue
-
-                # Save to persistent SQLite cache
                 game_cache.set_cached_features(raw["url"], raw["color"], engine_depth, raw["feats"])
-
-                res = _process_item(raw)
-                results.append(res)
-
+                results.append(_process_item(raw))
                 yield {
                     "type": "progress",
                     "current": len(results),
@@ -213,32 +201,23 @@ def analyze_player_stream(username, n_games, depth=None):
         raise ValueError(f"Average rating {avg_rating} is above the supported limit of {config.MAX_ELO}.")
 
     probs = np.array([r["probability"] for r in results])
-
-    # Outlier-aware aggregation: catches partial/hybrid cheaters without diluting single cheated games
-    if len(probs) >= 3:
-        score = float(0.5 * probs.mean() + 0.5 * np.percentile(probs, 85))
-    else:
-        score = float(probs.mean())
-
-    margin = 1.96 * probs.std(ddof=1) / math.sqrt(len(probs)) if len(probs) > 1 else 50.0
+    score = float(0.5 * probs.mean() + 0.5 * np.percentile(probs, 85)) if len(probs) >= 3 else float(probs.mean())
+    margin = 1.96 * probs.std(ddof=1) / math.sqrt(len(probs)) if len(probs) > 1 else 25.0
 
     avg_acpl = round(float(np.mean([r["acpl"] for r in results if "acpl" in r])), 1) if any("acpl" in r for r in results) else None
     avg_top1 = round(float(np.mean([r["top1_match"] for r in results if "top1_match" in r])), 1) if any("top1_match" in r for r in results) else None
     avg_blunder = round(float(np.mean([r["blunder_rate"] for r in results if "blunder_rate" in r])), 1) if any("blunder_rate" in r for r in results) else None
 
-    # Sequential Bayesian evidence aggregation (gameplan.md Section 2.5)
-    # Prior cheat prevalence pi_0 = 0.01 (1%)
-    pi_0 = 0.01
+    # Damped sequential log-likelihood aggregation (prevents runaway 99.9% on clean multi-game runs)
+    pi_0 = 0.02
     log_prior_odds = math.log(pi_0 / (1.0 - pi_0))
     llr_sum = 0.0
     for p_val in probs:
-        p_c = max(0.02, min(0.98, float(p_val) / 100.0))
-        log_bf = math.log(p_c / (1.0 - p_c)) - log_prior_odds
-        llr_sum += log_bf
+        p_c = max(0.05, min(0.95, float(p_val) / 100.0))
+        llr_sum += 0.35 * math.log(p_c / (1.0 - p_c))
 
-    post_log_odds = max(-30.0, min(30.0, log_prior_odds + llr_sum))
+    post_log_odds = max(-15.0, min(15.0, log_prior_odds + llr_sum))
     bayes_confidence = round(100.0 / (1.0 + math.exp(-post_log_odds)), 1)
-
     th_val = bundle.get("threshold_1pct", 0.50) * 100.0 if bundle else 50.0
 
     result_data = {

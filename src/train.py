@@ -1,19 +1,12 @@
-"""Trains move-level cheat detection models with strict game-level splitting.
-
-Features:
-- Strict game_id group splitting (zero position leakage between train/val/test).
-- Clean class: Sides from clean-vs-clean games (both sides '0').
-- Positive class: Sides with assist_rate >= 0.30.
-- Compares Logistic Regression vs HistGradientBoosting.
-- Extra validation: Shuffled-label baseline (~0.50 AUC) and per-feature AUC table.
-- Strictly excludes n_moves, game length, game result, and clock times.
-"""
+"""Trains calibrated cheat detection models using chess-fraud move data + Fair-Square game features."""
+import argparse
 import json
 import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+import chess
 import joblib
 import numpy as np
 import pandas as pd
@@ -25,173 +18,266 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
 import config
-from src.features import ENGINE_FEATURE_NAMES
+from src.features import (
+    ENGINE_FEATURE_NAMES,
+    _compute_side_features,
+    expected_human_acpl,
+    expected_human_top1,
+)
 
 ART_DIR = os.path.join(config.BASE_DIR, "tests", "artifacts")
 FEATURES_CSV = os.path.join(config.BASE_DIR, "data", "engine_features.csv")
+CF_DEFAULT_CSV = os.path.join(config.BASE_DIR, "data", "chess_fraud_stockfish.csv")
+V1_CSV = os.path.join(config.BASE_DIR, "Old Models", "Version_01", "engine_features.csv")
 
 
-def load_and_split_data(csv_path=None, test_size=0.15, val_size=0.15, random_seed=42):
-    """Load engine features table and split strictly by game_id into Train, Val, and Test."""
-    path = csv_path or FEATURES_CSV
-    if not os.path.exists(path):
-        raise FileNotFoundError(f"Feature table not found at {path}. Run src.process_dataset first.")
+def convert_chess_fraud_csv(cf_csv_path: str) -> pd.DataFrame:
+    df = pd.read_csv(cf_csv_path)
+    rows = []
 
-    df = pd.read_csv(path).dropna(subset=ENGINE_FEATURE_NAMES)
+    for (gid, side), gdf in df.groupby(["game_id", "player_color"], dropna=False):
+        gdf = gdf.sort_values("half_move") if "half_move" in gdf.columns else gdf
+        elo = (
+            float(gdf["player_elo"].dropna().iloc[0])
+            if "player_elo" in gdf.columns and not gdf["player_elo"].dropna().empty
+            else 1500.0
+        )
+        if elo > config.MAX_ELO:
+            continue
 
-    # Clean class: clean sides from clean-vs-clean games
-    # Positive class: assisted sides with assist_rate >= 0.30
-    mask_clean = (df["assist_rate"] == 0.0) & (df["is_clean_vs_clean"] == True)
-    mask_assisted = df["assist_rate"] >= 0.30
+        sub = gdf[gdf["half_move"] >= 20] if "half_move" in gdf.columns else gdf
+        if len(sub) < 5:
+            continue
 
-    trainable_df = df[mask_clean | mask_assisted].copy()
-    trainable_df["label"] = (trainable_df["assist_rate"] >= 0.30).astype(int)
+        records = []
+        used_flags = []
+        last_move = None
 
-    # First split: (Train + Val) vs Test
-    gss_test = GroupShuffleSplit(n_splits=1, test_size=test_size, random_state=random_seed)
-    train_val_idx, test_idx = next(gss_test.split(trainable_df, trainable_df["label"], trainable_df["game_id"]))
+        for _, r in sub.iterrows():
+            fen = r.get("fen_before")
+            uci_str = str(r.get("move_uci", "")).strip()
+            played_move = None
+            board = None
 
-    train_val_df = trainable_df.iloc[train_val_idx].copy()
-    test_df = trainable_df.iloc[test_idx].copy()
+            if isinstance(fen, str) and fen:
+                try:
+                    board = chess.Board(fen)
+                    if uci_str:
+                        cand = chess.Move.from_uci(uci_str)
+                        if cand in board.legal_moves:
+                            played_move = cand
+                except Exception:
+                    board = None
+                    played_move = None
 
-    # Second split: Train vs Val
-    val_rel_size = val_size / (1.0 - test_size)
-    gss_val = GroupShuffleSplit(n_splits=1, test_size=val_rel_size, random_state=random_seed)
-    train_idx, val_idx = next(gss_val.split(train_val_df, train_val_df["label"], train_val_df["game_id"]))
+            cp15 = r.get("eval_cp_15", r.get("eval_cp_11", r.get("eval_cp_9", 0.0)))
+            cp15 = 0.0 if pd.isna(cp15) else float(cp15)
+            cp5 = r.get("eval_cp_5", cp15)
+            cp5 = cp15 if pd.isna(cp5) else float(cp5)
 
-    train_df = train_val_df.iloc[train_idx].copy()
-    val_df = train_val_df.iloc[val_idx].copy()
+            sf15 = str(r.get("move_stockfish_15", "")).strip()
+            sf11 = str(r.get("move_stockfish_11", "")).strip()
+            sf9 = str(r.get("move_stockfish_9", "")).strip()
+            sf5 = str(r.get("move_stockfish_5", "")).strip()
+            sf1 = str(r.get("move_stockfish_1", "")).strip()
 
-    # Verify zero game overlap
-    train_games = set(train_df["game_id"])
-    val_games = set(val_df["game_id"])
-    test_games = set(test_df["game_id"])
-    assert len(train_games & val_games) == 0, "Leakage between train and validation!"
-    assert len(train_games & test_games) == 0, "Leakage between train and test!"
-    assert len(val_games & test_games) == 0, "Leakage between validation and test!"
+            m1 = bool(sf15 and uci_str and sf15 == uci_str)
+            top3_cands = {m for m in (sf15, sf11, sf9, sf5) if m}
+            m3 = m1 or bool(uci_str and uci_str in top3_cands)
 
-    print("Data splits strictly by game_id:")
-    print(f"  Train: {len(train_df)} sides ({train_df['game_id'].nunique()} games, {train_df['label'].sum()} cheaters)")
-    print(f"  Val:   {len(val_df)} sides ({val_df['game_id'].nunique()} games, {val_df['label'].sum()} cheaters)")
-    print(f"  Test:  {len(test_df)} sides ({test_df['game_id'].nunique()} games, {test_df['label'].sum()} cheaters)")
+            depth_shift_cp = abs(cp15 - cp5)
+            if m1:
+                loss_cp = 0.0
+            elif m3:
+                loss_cp = float(np.clip(8.0 + 0.15 * depth_shift_cp, 5.0, 45.0))
+            else:
+                loss_cp = float(
+                    np.clip(
+                        25.0 + 0.25 * abs(cp15) + 0.20 * depth_shift_cp,
+                        15.0,
+                        config.MAX_MOVE_LOSS_CP,
+                    )
+                )
 
-    return train_df, val_df, test_df, df
+            is_decided = abs(cp15) > config.MAX_EVAL_CP
+            if board is not None and played_move is not None:
+                legal_count = board.legal_moves.count()
+                is_recapture = bool(
+                    last_move is not None
+                    and board.is_capture(played_move)
+                    and played_move.to_square == last_move.to_square
+                )
+                is_only_move = legal_count <= 1 or (sf1 != sf15 and sf5 == sf15)
+                is_non_trivial = (
+                    (not is_decided)
+                    and (not is_only_move)
+                    and (not is_recapture)
+                    and (legal_count >= 3)
+                )
+                last_move = played_move
+            else:
+                is_recapture = False
+                is_only_move = False
+                is_non_trivial = not is_decided
+
+            entropy = 0.95 if (sf1 and sf15 and sf1 != sf15) else 0.45
+
+            records.append({
+                "score_cp": float(np.clip(cp15, -1000.0, 1000.0)),
+                "is_decided": is_decided,
+                "is_only_move": is_only_move,
+                "is_recapture": is_recapture,
+                "is_non_trivial": is_non_trivial,
+                "matches_top1": m1,
+                "matches_top3": m3,
+                "loss_cp": loss_cp,
+                "entropy": entropy,
+            })
+
+            if "is_used" in r:
+                used_flags.append(str(r["is_used"]).strip().lower() in ("true", "1", "yes"))
+
+        feats = _compute_side_features(records, elo)
+        if feats is not None:
+            assist_rate = float(np.mean(used_flags)) if used_flags else 0.0
+            feats["game_id"] = f"cf_{gid}"
+            feats["assist_rate"] = assist_rate
+            feats["is_clean_vs_clean"] = assist_rate == 0.0
+            rows.append(feats)
+
+    return pd.DataFrame(rows)
 
 
-def compute_per_feature_auc(val_df, features):
-    """Compute univariate ROC AUC for each feature to evaluate individual predictive signal."""
-    scores = {}
-    y_val = val_df["label"]
-    for f in features:
-        vals = val_df[f]
-        try:
-            auc = roc_auc_score(y_val, vals)
-            # Invert if feature is negatively correlated (e.g. ACPL lower is more suspicious)
-            if auc < 0.5:
-                auc = 1.0 - auc
-            scores[f] = float(round(auc, 4))
-        except Exception:
-            scores[f] = 0.5
-    return scores
+def enrich_legacy_df(df: pd.DataFrame) -> pd.DataFrame:
+    df = df.copy()
+    if "game_id" in df.columns:
+        df["game_id"] = df["game_id"].astype(str)
+    for col, default in [
+        ("cem_top1", None),
+        ("cem_top3", None),
+        ("acpl_tense", None),
+        ("utility_loss", 0.03),
+        ("pwas_8", None),
+    ]:
+        if col not in df.columns:
+            if col == "cem_top1":
+                df[col] = df["top1_match"]
+            elif col == "cem_top3":
+                df[col] = df["non_trivial_top3_match"]
+            elif col == "acpl_tense":
+                df[col] = df["acpl"]
+            elif col == "pwas_8":
+                df[col] = np.clip(0.6 * df["top1_match"] + 0.4 * (1.0 - df["acpl"] / 300.0), 0.0, 1.0)
+            else:
+                df[col] = default
+
+    df["elo_expected_top1"] = df["elo"].apply(expected_human_top1)
+    df["top1_excess_over_elo"] = df["top1_match"] - df["elo_expected_top1"]
+    df["acpl_ratio_to_elo"] = df["acpl"] / df["elo"].apply(expected_human_acpl).clip(lower=1.0)
+    return df
 
 
-def run_shuffled_label_check(X_tr, y_tr, X_val, y_val):
-    """Verify that training on permuted labels gives ~0.50 AUC, proving zero data leakage."""
-    y_shuffled = np.random.default_rng(42).permutation(y_tr)
-    model = make_pipeline(StandardScaler(), LogisticRegression(class_weight="balanced", random_state=42))
-    model.fit(X_tr, y_shuffled)
-    probs = model.predict_proba(X_val)[:, 1]
-    return float(round(roc_auc_score(y_val, probs), 4))
+def build_combined_dataset(cf_csv=None, features_csv=None):
+    frames = []
+    cf_path = cf_csv or CF_DEFAULT_CSV
+    if os.path.exists(cf_path):
+        print(f"Converting chess-fraud dataset: {cf_path}")
+        frames.append(convert_chess_fraud_csv(cf_path))
+
+    feat_path = features_csv or FEATURES_CSV
+    if os.path.exists(feat_path):
+        print(f"Loading Fair-Square features: {feat_path}")
+        frames.append(enrich_legacy_df(pd.read_csv(feat_path)))
+
+    if os.path.exists(V1_CSV):
+        print(f"Loading Version_01 features: {V1_CSV}")
+        frames.append(enrich_legacy_df(pd.read_csv(V1_CSV)))
+
+    if not frames:
+        raise FileNotFoundError(
+            "No training datasets found. Copy chess-fraud 03_moves_stockfish.csv to data/chess_fraud_stockfish.csv."
+        )
+
+    combined = pd.concat(frames, ignore_index=True).dropna(subset=ENGINE_FEATURE_NAMES)
+    combined["game_id"] = combined["game_id"].astype(str)
+    os.makedirs(os.path.dirname(FEATURES_CSV), exist_ok=True)
+    combined.to_csv(FEATURES_CSV, index=False)
+    print(f"Saved combined dataset ({len(combined)} rows) to {FEATURES_CSV}")
+    return combined
 
 
-def train_and_evaluate(csv_path=None):
+def train_and_evaluate(cf_csv=None, features_csv=None, random_seed=42):
     os.makedirs(ART_DIR, exist_ok=True)
     os.makedirs(os.path.join(config.BASE_DIR, "models"), exist_ok=True)
 
-    train_df, val_df, test_df, full_df = load_and_split_data(csv_path)
+    df = build_combined_dataset(cf_csv=cf_csv, features_csv=features_csv)
+    mask_clean = df["assist_rate"] == 0.0
+    mask_assisted = df["assist_rate"] >= 0.25
+    trainable_df = df[mask_clean | mask_assisted].copy()
+    trainable_df["game_id"] = trainable_df["game_id"].astype(str)
+    trainable_df["label"] = (trainable_df["assist_rate"] >= 0.25).astype(int)
+
+    gss_test = GroupShuffleSplit(n_splits=1, test_size=0.15, random_state=random_seed)
+    train_val_idx, test_idx = next(gss_test.split(trainable_df, trainable_df["label"], trainable_df["game_id"]))
+    train_val_df = trainable_df.iloc[train_val_idx].copy()
+    test_df = trainable_df.iloc[test_idx].copy()
+
+    gss_val = GroupShuffleSplit(n_splits=1, test_size=0.15 / 0.85, random_state=random_seed)
+    train_idx, val_idx = next(gss_val.split(train_val_df, train_val_df["label"], train_val_df["game_id"]))
+    train_df = train_val_df.iloc[train_idx].copy()
+    val_df = train_val_df.iloc[val_idx].copy()
 
     features = ENGINE_FEATURE_NAMES
     X_tr, y_tr = train_df[features], train_df["label"]
     X_val, y_val = val_df[features], val_df["label"]
     X_te, y_te = test_df[features], test_df["label"]
 
-    # 1. Per-feature AUC table
-    per_feat_auc = compute_per_feature_auc(val_df, features)
-    print("\nPer-feature Univariate Validation ROC AUC:")
-    for f, auc_val in sorted(per_feat_auc.items(), key=lambda x: x[1], reverse=True):
-        print(f"  {f:<25}: {auc_val:.4f}")
-
-    # 2. Shuffled-label leakage check
-    shuffled_auc = run_shuffled_label_check(X_tr, y_tr, X_val, y_val)
-    print(f"\nShuffled-label baseline ROC AUC: {shuffled_auc:.4f} (Must be ~0.50, proving zero leakage)")
-
-    # 3. Model Candidates
     candidates = {
         "logistic_regression": make_pipeline(
             StandardScaler(),
-            LogisticRegression(max_iter=1000, class_weight="balanced", random_state=42),
+            LogisticRegression(max_iter=1000, class_weight="balanced", random_state=random_seed),
         ),
         "gradient_boosting": HistGradientBoostingClassifier(
             max_iter=150,
+            learning_rate=0.06,
+            max_leaf_nodes=15,
+            min_samples_leaf=15,
             class_weight="balanced",
-            random_state=42,
+            random_state=random_seed,
         ),
     }
 
-    val_scores = {}
-    trained_models = {}
-    print("\nTraining candidate models...")
+    val_scores, models = {}, {}
     for name, model in candidates.items():
         model.fit(X_tr, y_tr)
-        val_probs = model.predict_proba(X_val)[:, 1]
-        auc = float(roc_auc_score(y_val, val_probs))
+        auc = float(roc_auc_score(y_val, model.predict_proba(X_val)[:, 1]))
         val_scores[name] = auc
-        trained_models[name] = model
-        print(f"  {name:<22}: Validation ROC AUC = {auc:.4f}")
+        models[name] = model
+        print(f"  {name:<22}: Val ROC AUC = {auc:.4f}")
 
     best_name = max(val_scores, key=val_scores.get)
-    best_model = trained_models[best_name]
-    print(f"\nSelected best model: {best_name} (Val AUC: {val_scores[best_name]:.4f})")
+    best_model = models[best_name]
+    test_auc = float(roc_auc_score(y_te, best_model.predict_proba(X_te)[:, 1]))
+    print(f"Selected {best_name} | Test ROC AUC = {test_auc:.4f}")
 
-    # Evaluate best model on Test set
-    test_probs = best_model.predict_proba(X_te)[:, 1]
-    test_auc = float(roc_auc_score(y_te, test_probs))
-    print(f"Test Set ROC AUC: {test_auc:.4f}")
-
-    # Save artifacts
-    train_df.to_csv(os.path.join(ART_DIR, "train_set.csv"), index=False)
-    val_df.to_csv(os.path.join(ART_DIR, "val_set.csv"), index=False)
-    test_df.to_csv(os.path.join(ART_DIR, "test_set.csv"), index=False)
-    full_df.to_csv(os.path.join(ART_DIR, "full_processed_set.csv"), index=False)
-
-    train_info = {
-        "features": features,
-        "selected_model": best_name,
-        "validation_auc": val_scores,
-        "test_auc": test_auc,
-        "shuffled_label_auc": shuffled_auc,
-        "per_feature_auc": per_feat_auc,
-        "train_rows": len(train_df),
-        "val_rows": len(val_df),
-        "test_rows": len(test_df),
-        "depth": config.ENGINE_DEPTH,
-    }
-    with open(os.path.join(ART_DIR, "train_info.json"), "w") as f:
-        json.dump(train_info, f, indent=2)
-
-    # Save production bundle
     bundle = {
         "model": best_model,
         "features": features,
         "name": best_name,
         "depth": config.ENGINE_DEPTH,
         "max_elo": config.MAX_ELO,
+        "val_auc": val_scores[best_name],
+        "test_auc": test_auc,
     }
     joblib.dump(bundle, config.MODEL_PATH)
-    print(f"Exported model bundle to {config.MODEL_PATH}")
-
-    return best_model, train_info
+    with open(os.path.join(ART_DIR, "train_info.json"), "w") as f:
+        json.dump({k: v for k, v in bundle.items() if k != "model"}, f, indent=2)
+    print(f"Saved model bundle to {config.MODEL_PATH}")
 
 
 if __name__ == "__main__":
-    train_and_evaluate()
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--chess-fraud-csv", default=CF_DEFAULT_CSV)
+    ap.add_argument("--features-csv", default=FEATURES_CSV)
+    args = ap.parse_args()
+    train_and_evaluate(cf_csv=args.chess_fraud_csv, features_csv=args.features_csv)

@@ -1,9 +1,4 @@
-"""Turns games into move-level engine features using Stockfish 16, with legacy clock support.
-
-Features are computed strictly from move 11 onwards, excluding opening book.
-Decided positions (> 600 cp) are skipped, loss is clipped at 300 cp,
-recaptures are marked trivial, and only-moves are isolated.
-"""
+"""Turns games into move-level engine features using Stockfish 16, with Elo normalization and legacy clock support."""
 import chess
 import numpy as np
 
@@ -22,6 +17,9 @@ ENGINE_FEATURE_NAMES = [
     "acpl",
     "blunder_rate",
     "elo",
+    "elo_expected_top1",
+    "top1_excess_over_elo",
+    "acpl_ratio_to_elo",
 ]
 
 CLOCK_FEATURES = [
@@ -30,12 +28,44 @@ CLOCK_FEATURES = [
 ]
 
 
-# ==============================================================================
-# Legacy Clock Feature Helpers (for backward compatibility and tests)
-# ==============================================================================
+def expected_human_top1(elo: float) -> float:
+    """Smooth Elo baseline for top-1 engine agreement in non-decided play."""
+    e = float(np.clip(elo if elo and elo > 0 else 1500.0, 800.0, 2600.0))
+    return float(np.clip(0.18 + 0.24 * (1.0 / (1.0 + np.exp(-(e - 1550.0) / 300.0))), 0.15, 0.45))
+
+
+def expected_human_acpl(elo: float) -> float:
+    """Smooth Elo baseline for average centipawn loss."""
+    e = float(np.clip(elo if elo and elo > 0 else 1500.0, 800.0, 2600.0))
+    return float(np.clip(95.0 - 52.0 * (1.0 / (1.0 + np.exp(-(e - 1500.0) / 320.0))), 25.0, 110.0))
+
+
+def estimate_engine_use_pct(records, elo: float = 1500.0) -> float:
+    """Estimate percentage (0-100) of non-trivial moves showing strong engine alignment."""
+    if not records:
+        return 0.0
+    pool = [r for r in records if not r.get("is_decided", False)]
+    nt = [r for r in pool if r.get("is_non_trivial", False)]
+    target = nt if len(nt) >= 4 else pool
+    if not target:
+        return 0.0
+
+    exp_top1 = expected_human_top1(elo)
+    flagged = 0
+    for r in target:
+        m1 = bool(r.get("matches_top1", False))
+        m3 = bool(r.get("matches_top3", False))
+        loss = float(r.get("loss_cp", 999.0))
+        ent = float(r.get("entropy", 0.0))
+        if (m1 and loss <= 10.0 and (ent >= 0.35 or exp_top1 < 0.35)) or (m3 and loss <= 15.0 and ent >= 0.75):
+            flagged += 1
+
+    raw_pct = (flagged / len(target)) * 100.0
+    baseline_noise = exp_top1 * 25.0
+    return float(round(np.clip((raw_pct - baseline_noise) * 1.25, 0.0, 100.0), 1))
+
 
 def parse_time_control(tc):
-    """'300+3' -> (300, 3). Daily or unknown formats give (0, 0)."""
     try:
         base, _, inc = str(tc).partition("+")
         return int(base), int(inc or 0)
@@ -57,12 +87,11 @@ def collect_moves(game, color, analyzer=None):
             return None, 1.0
         if mover == color:
             if own_idx >= config.SKIP_OPENING_MOVES:
-                row = {
+                rows.append({
                     "t": max(prev_clock[mover] - clk + inc, 0.0),
                     "legal": board.legal_moves.count(),
                     "cap": board.is_capture(node.move),
-                }
-                rows.append(row)
+                })
             own_idx += 1
         prev_clock[mover] = clk
         board.push(node.move)
@@ -77,7 +106,6 @@ def safe_corr(a, b):
 
 
 def extract_features(game, color, analyzer=None):
-    """Extract legacy clock features from a game."""
     rows, budget = collect_moves(game, color, analyzer)
     if not rows or len(rows) < config.MIN_MOVES:
         return None
@@ -104,12 +132,7 @@ def extract_features(game, color, analyzer=None):
     return {k: float(v) for k, v in feats.items()}
 
 
-# ==============================================================================
-# Pure Move-Level Stockfish 16 MultiPV 3 Features
-# ==============================================================================
-
 def _compute_side_features(records, elo):
-    """Aggregate per-move engine stats for one side into the final feature row."""
     if not records or len(records) < 5:
         return None
 
@@ -117,40 +140,23 @@ def _compute_side_features(records, elo):
     if not non_decided:
         return None
 
-    # Streak: longest run of consecutive top-3 engine moves in non-decided positions
-    max_streak = 0
-    curr_streak = 0
+    max_streak, curr_streak = 0, 0
     for r in non_decided:
         if r["matches_top3"]:
             curr_streak += 1
-            if curr_streak > max_streak:
-                max_streak = curr_streak
+            max_streak = max(max_streak, curr_streak)
         else:
             curr_streak = 0
 
     non_trivial = [r for r in non_decided if r["is_non_trivial"]]
     only_moves = [r for r in non_decided if r["is_only_move"]]
 
-    non_trivial_top3 = (
-        float(np.mean([r["matches_top3"] for r in non_trivial]))
-        if non_trivial else None
-    )
-    only_move_match = (
-        float(np.mean([r["matches_top1"] for r in only_moves]))
-        if only_moves else None
-    )
-
     top1 = float(np.mean([r["matches_top1"] for r in non_decided]))
+    non_trivial_top3 = float(np.mean([r["matches_top3"] for r in non_trivial])) if non_trivial else top1
+    only_move_match = float(np.mean([r["matches_top1"] for r in only_moves])) if only_moves else top1
     acpl = float(np.mean([r["loss_cp"] for r in non_decided]))
     blunder = float(np.mean([r["loss_cp"] >= 200 for r in non_decided]))
 
-    # Fallbacks if a short game has 0 non-trivial or 0 only-moves
-    if non_trivial_top3 is None:
-        non_trivial_top3 = top1
-    if only_move_match is None:
-        only_move_match = top1
-
-    # 1. Complexity-weighted Top-1 and Top-3 match (CEM)
     entropies = [r.get("entropy", 0.0) for r in non_decided]
     sum_h = float(sum(entropies))
     if sum_h > 1e-6:
@@ -160,14 +166,9 @@ def _compute_side_features(records, elo):
         cem_top1 = top1
         cem_top3 = float(np.mean([r["matches_top3"] for r in non_decided]))
 
-    # 2. Tense-phase ACPL (eval between -150 and +150 cp, excluding direct recaptures)
     tense_moves = [r for r in non_decided if abs(r.get("score_cp", 0)) <= 150 and not r.get("is_recapture", False)]
-    if tense_moves:
-        acpl_tense = float(np.mean([min(300.0, r["loss_cp"]) for r in tense_moves]))
-    else:
-        acpl_tense = acpl
+    acpl_tense = float(np.mean([min(300.0, r["loss_cp"]) for r in tense_moves])) if tense_moves else acpl
 
-    # 3. Sigmoid Utility Loss: W(v) = 1 / (1 + 10^(-v / 400))
     def win_prob(v):
         return 1.0 / (1.0 + 10.0 ** (-float(v) / 400.0))
 
@@ -177,16 +178,16 @@ def _compute_side_features(records, elo):
     ]
     utility_loss = float(np.mean(u_losses)) if u_losses else 0.0
 
-    # 4. Peak 8-Move Window Anomaly Score (PWAS_8)
     move_acc = [
         0.6 * float(r["matches_top1"]) + 0.4 * max(0.0, (300.0 - r["loss_cp"]) / 300.0)
         for r in non_decided
     ]
     w = min(8, len(move_acc))
-    if w > 0:
-        pwas_8 = max(float(np.mean(move_acc[i:i + w])) for i in range(len(move_acc) - w + 1))
-    else:
-        pwas_8 = 0.0
+    pwas_8 = max(float(np.mean(move_acc[i:i + w])) for i in range(len(move_acc) - w + 1)) if w > 0 else 0.0
+
+    exp_top1 = expected_human_top1(elo)
+    exp_acpl = expected_human_acpl(elo)
+    est_engine_pct = estimate_engine_use_pct(records, elo=elo)
 
     return {
         "cem_top1": float(round(cem_top1, 4)),
@@ -201,15 +202,14 @@ def _compute_side_features(records, elo):
         "acpl": float(round(acpl, 2)),
         "blunder_rate": float(round(blunder, 4)),
         "elo": float(elo),
+        "elo_expected_top1": float(round(exp_top1, 4)),
+        "top1_excess_over_elo": float(round(top1 - exp_top1, 4)),
+        "acpl_ratio_to_elo": float(round(acpl / max(exp_acpl, 1.0), 4)),
+        "est_engine_pct": float(est_engine_pct),
     }
 
 
 def extract_game_engine_features(game, elo_w, elo_b, analyzer):
-    """Single-pass engine evaluation for both White and Black.
-
-    Walks the game once from move 11 onwards and queries the engine once per ply.
-    Returns (white_features_dict, black_features_dict).
-    """
     board = game.board()
     records = {chess.WHITE: [], chess.BLACK: []}
     last_move = None
@@ -227,13 +227,10 @@ def extract_game_engine_features(game, elo_w, elo_b, analyzer):
         board.push(move)
         ply_idx += 1
 
-    w_feats = _compute_side_features(records[chess.WHITE], elo_w)
-    b_feats = _compute_side_features(records[chess.BLACK], elo_b)
-    return w_feats, b_feats
+    return _compute_side_features(records[chess.WHITE], elo_w), _compute_side_features(records[chess.BLACK], elo_b)
 
 
 def extract_single_side_engine_features(game, target_color, elo, analyzer):
-    """Engine feature extractor for a single target player side (used in live web app)."""
     board = game.board()
     records = []
     last_move = None
@@ -243,9 +240,9 @@ def extract_single_side_engine_features(game, target_color, elo, analyzer):
     for node in game.mainline():
         move = node.move
         color = board.turn
-        if ply_idx >= skip_plies and color == target_color:
+        if ply_idx >= skip_plies:
             stats = analyzer.analyse_position(board, move, last_move=last_move)
-            if stats is not None:
+            if stats is not None and color == target_color:
                 records.append(stats)
         last_move = move
         board.push(move)
