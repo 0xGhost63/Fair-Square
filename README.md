@@ -37,6 +37,26 @@ Fair Square pulls a player's recent Chess.com games, runs multi-worker Stockfish
 
 ---
 
+## Screenshots
+
+| Main Dashboard | Configuration Controls |
+| :---: | :---: |
+| ![Main Dashboard](static/ss/main_page.png) | ![Configuration Controls](static/ss/configs.png) |
+
+| Live Analysis Progress | Suspicion Report & AI Summary |
+| :---: | :---: |
+| ![Live Analysis Progress](static/ss/processing.png) | ![Suspicion Report and AI Summary](static/ss/sample_output1.png) |
+
+<div align="center">
+
+**Statistical Review Charts**
+
+![Statistical Review Charts](static/ss/sample_output2.png)
+
+</div>
+
+---
+
 ## Tech Stack
 
 | Layer | Technologies |
