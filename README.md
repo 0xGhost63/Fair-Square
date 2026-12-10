@@ -192,3 +192,5 @@ Optional environment variables (via `.env`):
 - **Contributors**: [x-AR2](https://github.com/x-AR2), [hamza486245-art](https://github.com/hamza486245-art), and [asad031-031](https://github.com/asad031-031)
 - **Powered by**: [Stockfish](https://stockfishchess.org/), [python-chess](https://python-chess.readthedocs.io/), [TensorFlow](https://www.tensorflow.org/), and the [Chess.com Public API](https://www.chess.com/news/view/published-data-api)
 - **License**: **AGPL-3.0**
+
+in
