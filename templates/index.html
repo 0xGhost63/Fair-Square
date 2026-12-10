@@ -1,0 +1,292 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Fair Square</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Figtree:wght@500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="icon" type="image/png" href="{{ url_for('static', filename='favicon.png') }}">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css', v='20261210b') }}">
+</head>
+<body>
+  <!-- Perspective Grid Background Canvas -->
+  <canvas id="perspective-grid-canvas" class="perspective-grid-canvas" aria-hidden="true"></canvas>
+
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-icon">
+        <span class="sq light"></span><span class="sq dark"></span>
+        <span class="sq dark"></span><span class="sq light"></span>
+      </div>
+      <span class="brand-title">FAIR<span class="highlight-text">SQUARE</span></span>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="hero">
+      <h1 class="hero-title">IS THIS PLAYER <span class="text-bg-yellow">PLAYING FAIR</span> OR <span class="text-bg-pink">CHEATING?</span></h1>
+      <p class="hero-sub">A premium Chess.com cheat detection app powered by Stockfish engine analysis and neural network evaluation.</p>
+    </section>
+
+    <section class="card form-card neo-box">
+      <form id="analyzeForm" autocomplete="off" novalidate>
+        <div class="form-group">
+          <label for="username" class="neo-label">CHESS.COM USERNAME</label>
+          <div class="input-wrapper">
+            <span class="input-prefix">@</span>
+            <input id="username" type="text" class="neo-input" placeholder="Enter your chess.com username (like 0xGhost63)" required maxlength="40">
+          </div>
+        </div>
+
+        <div class="dev-quick-test neo-box-sm">
+          <div class="dev-header">
+            <span class="dev-tag">DEV TEST USERS</span>
+            <span class="cache-badge" id="cacheBadge" title="Stockfish-analyzed games stored in local checkpoint cache"><span id="cachedCount">{{ cached_games }}</span> GAMES CACHED</span>
+          </div>
+          <div class="test-chips-group">
+            <span class="chips-category clean-category">CLEAN:</span>
+            {% for acc in test_accounts.clean %}
+              <button type="button" class="test-chip clean-chip" data-user="{{ acc.username }}" title="{{ acc.desc }} ({{ acc.rating }})">{{ acc.username }}</button>
+            {% endfor %}
+          </div>
+          <div class="test-chips-group">
+            <span class="chips-category banned-category">BANNED:</span>
+            {% for acc in test_accounts.banned %}
+              <button type="button" class="test-chip banned-chip" data-user="{{ acc.username }}" title="{{ acc.desc }} ({{ acc.rating }})">{{ acc.username }}</button>
+            {% endfor %}
+          </div>
+        </div>
+
+        <div class="form-group">
+          <div class="slider-row">
+            <label for="games" class="neo-label">GAMES TO ANALYZE</label>
+            <output id="gamesValue" class="neo-pill">{{ default_games }} GAMES</output>
+          </div>
+          <input id="games" name="games" type="range" class="neo-range sr-only" min="{{ min_games }}" max="{{ max_games }}" step="5" value="{{ default_games }}">
+          <div id="gamesElasticSlider" class="elastic-slider-wrapper"></div>
+          <div class="range-hint">
+            <span>{{ min_games }} (QUICK)</span>
+            <span id="gamesMaxHint">{{ max_games }} (THOROUGH)</span>
+          </div>
+          <p id="gamesHintInfo" class="optimal-hint">Optimal: <strong>30–50 games</strong> of <strong>20–60 moves</strong> (18–144 ply).</p>
+        </div>
+
+        <div class="form-group">
+          <div class="slider-row">
+            <label for="nodes" class="neo-label">STOCKFISH SEARCH NODES</label>
+            <output id="nodesValue" class="neo-pill">350K NODES (BALANCED)</output>
+          </div>
+          <input id="nodes" name="nodes" type="range" class="neo-range sr-only" min="{{ min_nodes }}" max="{{ max_nodes }}" step="50000" value="{{ default_nodes }}">
+          <div id="nodesElasticSlider" class="elastic-slider-wrapper"></div>
+          <div class="range-hint"><span>50K (QUICK)</span><span>350K (OPTIMAL)</span><span>1M (DEEP)</span></div>
+        </div>
+
+        <div class="form-group">
+          <div class="slider-row">
+            <label for="threads" class="neo-label">STOCKFISH CPU THREADS</label>
+            <output id="threadsValue" class="neo-pill">{{ default_threads }} THREADS</output>
+          </div>
+          <input id="threads" name="threads" type="range" class="neo-range sr-only" min="{{ min_threads }}" max="{{ max_threads }}" step="1" value="{{ default_threads }}">
+          <div id="threadsElasticSlider" class="elastic-slider-wrapper"></div>
+          <div class="range-hint"><span>{{ min_threads }} (LIGHT)</span><span>{{ max_threads }} (MAX CORES)</span></div>
+        </div>
+
+        <div class="controls-row">
+          <div class="form-group control-col">
+            <span class="neo-label">TIME CONTROL</span>
+            <div class="brutal-radio-group" id="timeControlGroup" role="radiogroup" aria-label="Time control filter">
+              {% for tc in ['all', 'rapid', 'blitz', 'bullet', 'daily'] %}
+                <label class="brutal-radio-label">
+                  <input type="radio" name="time_control" value="{{ tc }}" class="brutal-radio"{% if tc == default_time_control %} checked{% endif %}>
+                  <span class="brutal-radio-custom"></span>
+                  <span class="brutal-radio-text">{{ tc | upper }}</span>
+                </label>
+              {% endfor %}
+            </div>
+          </div>
+          <div class="form-group control-col-auto">
+            <span class="neo-label">CACHE MODE</span>
+            <label class="cache-toggle-pill" for="reanalyzeToggle" title="Skip existing Stockfish checkpoints and re-run from scratch">
+              <input id="reanalyzeToggle" type="checkbox">
+              <span class="toggle-dot"></span>
+              <span id="reanalyzeLabel">USE CHECKPOINT</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="venom-stage" id="venomStage">
+          <canvas id="venomHandCanvas" class="venom-canvas" aria-hidden="true"></canvas>
+          <canvas id="venomGlCanvas" class="venom-canvas" aria-hidden="true"></canvas>
+          <button id="submitBtn" class="btn neo-btn-main venom-pill fallback" type="submit">
+            <span>DETECT SUSPICION LEVEL</span>
+          </button>
+        </div>
+      </form>
+      <div id="error" class="error neo-box-sm" role="alert" hidden></div>
+    </section>
+
+    <section id="loading" class="loading-simple" hidden>
+      <div class="loading-card">
+        <div id="catAnimation" class="cat-simple-spinner"></div>
+        <p class="loading-caption">
+          Hold tight! Mittens is hunting anomalies in <span id="loadingUsername" class="loading-username">@player's</span> games...
+        </p>
+        <p id="catStatusText" class="loading-status-text">INITIALIZING ENGINE PIPELINE...</p>
+        <div class="loading-progress-wrap">
+          <div class="loading-progress-track">
+            <div id="progressBar" class="loading-progress-fill" style="width: 0%"></div>
+          </div>
+          <span id="loadingPercent" class="loading-percent">0%</span>
+        </div>
+        <div class="loading-counter-badge">
+          <span id="loadingGamesCount">0 / 30</span> games analyzed
+        </div>
+      </div>
+    </section>
+
+    <section id="result" class="card neo-box" hidden>
+      <div class="result-top">
+        <div id="gauge" class="gauge neo-gauge">
+          <div class="gauge-inner">
+            <span id="scoreText">0%</span>
+            <small>SUSPICION</small>
+          </div>
+        </div>
+        <div class="summary">
+          <div class="player-header">
+            <h2 id="playerName">PLAYER</h2>
+            <span id="verdict" class="badge neo-badge">LOW SUSPICION</span>
+          </div>
+          <p id="interval" class="muted-text"></p>
+          <div id="trendsStrip" class="trends-strip" hidden>
+            <span class="trends-title">RECENT TRENDS:</span>
+            <span class="trend-pill">L10: <strong id="trendL10">--</strong></span>
+            <span class="trend-pill">L30: <strong id="trendL30">--</strong></span>
+            <span class="trend-pill">L90: <strong id="trendL90">--</strong></span>
+          </div>
+          <div class="stats-grid">
+            <div class="stat-box yellow-bg">
+              <strong id="statScored">0</strong>
+              <span>GAMES SCORED</span>
+            </div>
+            <div class="stat-box cyan-bg">
+              <strong id="statRating">0</strong>
+              <span>AVG RATING</span>
+            </div>
+            <div class="stat-box pink-bg">
+              <strong id="statFlagged">0</strong>
+              <span>FLAGGED GAMES</span>
+            </div>
+            <div class="stat-box purple-bg">
+              <strong id="statAcpl">-</strong>
+              <span>CENTIPAWN LOSS</span>
+            </div>
+            <div class="stat-box green-bg">
+              <strong id="statTop1">-</strong>
+              <span>TOP-1 MATCH</span>
+            </div>
+            <div class="stat-box orange-bg">
+              <strong id="statBlunder">-</strong>
+              <span>BLUNDER RATE</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div id="aiCommentaryCard" class="ai-commentary-box neo-box-sm" hidden>
+        <div class="ai-commentary-header">
+          <i class="bi bi-file-text" aria-hidden="true"></i>
+          <span>AI REPORT SUMMARY</span>
+        </div>
+        <p id="aiCommentaryText" class="ai-commentary-text"></p>
+      </div>
+
+      <div id="statsChartsSection" class="stats-charts-section" hidden>
+        <h3 class="section-heading"><span>STATISTICAL REVIEW</span></h3>
+        <div class="stats-charts-grid">
+          <div class="chart-card chart-card-wide">
+            <div class="chart-card-header">
+              <span class="chart-title">SUSPICION SCORE ACROSS GAMES</span>
+              <span class="chart-subtitle">50% = 1% FPR threshold</span>
+            </div>
+            <div class="chart-canvas-wrap">
+              <canvas id="suspicionTrendChart"></canvas>
+            </div>
+          </div>
+
+          <div class="chart-card">
+            <div class="chart-card-header">
+              <span class="chart-title">ACPL VS TOP-1 ENGINE MATCH</span>
+              <span class="chart-subtitle">Lower ACPL + higher Top-1 = stronger engine play</span>
+            </div>
+            <div class="chart-canvas-wrap">
+              <canvas id="accuracyChart"></canvas>
+            </div>
+          </div>
+
+          <div class="chart-card">
+            <div class="chart-card-header">
+              <span class="chart-title">SUSPICION DISTRIBUTION</span>
+              <span class="chart-subtitle">Games grouped by risk tier</span>
+            </div>
+            <div class="chart-canvas-wrap">
+              <canvas id="distributionChart"></canvas>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <h3 class="section-heading"><span>GAME BY GAME BREAKDOWN</span></h3>
+      <div class="table-wrap neo-table-box">
+        <table class="neo-table">
+          <thead>
+            <tr>
+              <th>DATE</th>
+              <th>OPPONENT</th>
+              <th>TYPE</th>
+              <th>RATING</th>
+              <th>ACPL</th>
+              <th>TOP-1 MATCH</th>
+              <th>SUSPICION SCORE</th>
+            </tr>
+          </thead>
+          <tbody id="gamesBody"></tbody>
+        </table>
+      </div>
+      <div class="disclaimer neo-disclaimer">
+        <strong>DISCLAIMER:</strong> This tool computes a statistical suspicion indicator based on move-level tactical similarity against Stockfish 16, calibrated at a 1% False Positive Rate threshold (~50%). High scores reflect anomalous engine similarity and warrant further manual review; they do not constitute proof of cheating.
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="footer-box neo-box-sm">
+      <a href="https://github.com/0xGhost63" target="_blank" rel="noopener noreferrer" class="footer-github-link" aria-label="GitHub profile 0xGhost63">
+        <i class="bi bi-github" aria-hidden="true"></i>
+        <span>0xGhost63</span>
+      </a>
+      <a href="https://github.com/x-AR2" target="_blank" rel="noopener noreferrer" class="footer-github-link" aria-label="GitHub profile x-AR2">
+        <i class="bi bi-github" aria-hidden="true"></i>
+        <span>x-AR2</span>
+      </a>
+      <a href="https://github.com/hamza486245-art" target="_blank" rel="noopener noreferrer" class="footer-github-link" aria-label="GitHub profile hamza486245-art">
+        <i class="bi bi-github" aria-hidden="true"></i>
+        <span>hamza486245-art</span>
+      </a>
+      <a href="https://github.com/asad031-031" target="_blank" rel="noopener noreferrer" class="footer-github-link" aria-label="GitHub profile asad031-031">
+        <i class="bi bi-github" aria-hidden="true"></i>
+        <span>asad031-031</span>
+      </a>
+    </div>
+  </footer>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/lottie-web/5.12.2/lottie.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+  <script src="{{ url_for('static', filename='perspective-grid.js') }}"></script>
+  <script src="{{ url_for('static', filename='elastic-slider.js', v='20261210b') }}"></script>
+  <script src="{{ url_for('static', filename='venom-button.js') }}"></script>
+  <script src="{{ url_for('static', filename='app.js', v='20261210') }}"></script>
+</body>
+</html>

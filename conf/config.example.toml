@@ -1,0 +1,59 @@
+# Fair Square Chess.com Analyzer Configuration
+# ============================================
+# Copy this file to config.toml and adjust as needed.
+# All settings have sensible defaults - you only need to change what you want.
+
+[stockfish]
+# Number of CPU threads for Stockfish analysis
+# Recommended: number of cores - 2 (leave headroom for system)
+threads = 12
+
+# Hash table size in MB
+# More memory = better for longer games, but diminishing returns past 4GB
+memory = 4096
+
+# Nodes per position (higher = more accurate but slower)
+# 350000 is a good balance, increase for suspicious players
+# Rough timing: 350k nodes ≈ 2-3 min/game, 1M nodes ≈ 5-8 min/game
+nodes = 350000
+
+# Auto-download/update Stockfish binary
+update = true
+
+
+[chesscom]
+# Date range for fetching games
+# Format: "YYYY/MM" or leave empty for defaults
+# Empty start_date = 1 year ago, empty end_date = today
+start_date = ""
+end_date = ""
+
+# Filter by time control (optional)
+# Options: "bullet", "blitz", "rapid", "daily"
+# Leave empty to analyze all time controls
+time_control = ""
+
+# Maximum number of games to analyze (optional)
+# Set to 0 or omit for no limit
+max_games = 0
+
+
+[analysis]
+# Minimum number of plys (half-moves) for a game to be analyzed
+# Games shorter than this are skipped (too short for meaningful analysis)
+min_ply = 18
+# Maximum number of plys (half-moves) for a game to be analyzed
+# Games longer than this are skipped
+max_ply = 144
+
+[model]
+# Pre-trained neural network model paths
+# These are included in the repo - no need to change unless you train your own
+
+[model.basic]
+# Basic model (quick initial screening - currently unused in inference)
+file = "modules/fairplay/models/basicGame.h5"
+
+[model.analysed]
+# Analysed game model (main cheat detection model)
+file = "modules/fairplay/models/analysedGame.h5"

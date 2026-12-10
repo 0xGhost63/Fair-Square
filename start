@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+cd "$(dirname "$0")"
+
+PYTHON_BIN=".venv/bin/python"
+if [[ ! -x "$PYTHON_BIN" ]]; then
+  PYTHON_BIN="$(command -v python3)"
+fi
+
+export PORT="${PORT:-8000}"
+
+echo "Starting Fair Square at http://localhost:${PORT}"
+exec "$PYTHON_BIN" app.py
